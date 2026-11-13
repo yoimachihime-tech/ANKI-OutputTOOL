@@ -51,8 +51,12 @@ jobs:
 
       # 永続化JSON(json_store.py)の回帰テスト。一時フォルダに対して動くので
       # リポジトリ内のファイルには触れない。
+      # test_gemini_fallback.py(2026-11-13): 予備のモデルへの切り替え。urlopen を
+      # 偽物に差し替えるので本物の Gemini は呼ばない。
       - name: Python tests
-        run: python test_json_store.py
+        run: |
+          python test_json_store.py
+          python test_gemini_fallback.py
         env:
           PYTHONUTF8: '1'
 

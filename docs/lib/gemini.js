@@ -14,7 +14,9 @@
 // クロスオリジン要求を許可しているため、プロキシ無しで直接呼べる
 // (2026-07-28 に実測して確認済み)。
 
-import { recordRequest, learnDailyQuotaLimit, usageSummary } from './quota.js?v=20261113a';
+import {
+  recordRequest, learnDailyQuotaLimit, usageSummary, quotaDateString,
+} from './quota.js?v=20261113a';
 
 const ENDPOINT_TMPL =
   'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
@@ -146,6 +148,7 @@ async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_
 
   const fallback = fallbackModelFor(model);
   if (!fallback) return postToModel(requestBody, apiKey, model, { maxRetries });
+  if (stickyActive(model, fallback)) return postToModel(requestBody, apiKey, fallback, { maxRetries });
 
   try {
     // 予備があるときは、混んだモデルで長く待たない(時間切れはやり直さない)。
@@ -154,6 +157,7 @@ async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_
     });
   } catch (e) {
     if (!e?.canSwitchModel) throw e;
+    rememberFallback(model, fallback, e.switchReason || '');
     try {
       modelFallbackListener?.({ from: model, to: fallback, reason: e.switchReason || '' });
     } catch { /* 知らせの失敗で生成を止めない */ }
@@ -183,9 +187,41 @@ async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_
 let fallbackModel = '';
 let modelFallbackListener = null;
 
+// 一度切り替えたら、しばらくは最初から予備を使う(2026-11-13の点検で追加)。
+// 毎回まず混んだモデルを試すと、1日の上限ではその日のあいだ429を1回ずつむだに
+// 投げ(回数にも数えられる)、時間切れでは呼ぶたびに90秒待たされ、知らせも
+// 何度も出る。{選んだモデル: {to, day} または {to, until}}。ページを開き直すと
+// 消える(混雑が直っていれば、選んだモデルへ戻れるように)。
+const STICKY_FALLBACK_MS = 5 * 60 * 1000;
+const stickyFallbacks = new Map();
+
+function stickyActive(model, fallback) {
+  const s = stickyFallbacks.get(model);
+  if (!s || s.to !== fallback) return false;
+  const alive = s.day ? s.day === quotaDateString() : Date.now() < s.until;
+  if (!alive) stickyFallbacks.delete(model);
+  return alive;
+}
+
+function rememberFallback(model, fallback, reason) {
+  stickyFallbacks.set(model, reason === 'daily_quota'
+    ? { to: fallback, day: quotaDateString() }
+    : { to: fallback, until: Date.now() + STICKY_FALLBACK_MS });
+}
+
 /** 予備のモデル名を決める(空文字なら使わない)。 */
 export function setFallbackModel(name) {
   fallbackModel = String(name || '').trim();
+}
+
+/** 予備を続けて使う記録を消す(試験・設定を変えたとき用)。 */
+export function clearStickyFallbacks() {
+  stickyFallbacks.clear();
+}
+
+/** いまの予備のモデル名(使わないなら空文字)。 */
+export function getFallbackModel() {
+  return fallbackModel;
 }
 
 /** 予備へ切り替えたときに呼ばれる関数 ({from, to, reason}) を決める。 */

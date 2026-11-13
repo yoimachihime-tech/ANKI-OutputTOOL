@@ -21,7 +21,7 @@ import {
   generateShuujukuItemsFromSentences, generateShuujukuItemFromPhrases,
   phraseExampleCount, phraseExamplesMayOmit, MAX_PHRASE_EXAMPLES,
   correctEnglishText, consolidateNoErrorCorrections, listModels, isNonTextModel, isGeminiTtsModel,
-  isMeaningItem, setFallbackModel, setModelFallbackListener,
+  isMeaningItem, setFallbackModel, setModelFallbackListener, getFallbackModel, clearStickyFallbacks,
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21に付けた。穴あき例文 example_blank の生成を足したため、古い
 //  gemini.js を掴んだままだと ExampleBlank が空のカードが出力される)。
@@ -1159,8 +1159,17 @@ function formatObservedAt(iso) {
  * 上限に近づいていることに、上限へぶつかる前に気づけるようにするためのもの。
  */
 function quotaSuffix() {
-  const summary = usageSummary($('model').value.trim());
-  return summary ? `\n(Gemini呼び出し: ${summary})` : '';
+  const chosen = currentTextModel();
+  const parts = [];
+  const summary = usageSummary(chosen);
+  if (summary) parts.push(summary);
+  // 予備のモデルを今日使っていれば、その回数も並べる(2026-11-13。上限はモデルごと)。
+  const fallback = getFallbackModel();
+  if (fallback && fallback !== chosen) {
+    const fb = usageSummary(fallback);
+    if (fb && !/今日 0(\/|回)/.test(fb)) parts.push(`予備 ${fallback}: ${fb}`);
+  }
+  return parts.length ? `\n(Gemini呼び出し: ${parts.join(' / ')})` : '';
 }
 
 function onQuotaClearCounts() {
@@ -1430,11 +1439,16 @@ function renderFallbackModelOptions(current) {
 }
 
 function applyFallbackModel(value) {
+  if (value !== getFallbackModel()) clearStickyFallbacks();
   setFallbackModel(value);
   setModelFallbackListener(({ from, to, reason }) => {
     const why = { overloaded: '混雑', timeout: '応答なし', daily_quota: '1日の上限' }[reason] || '使えない';
-    notify(`選んだモデル ${from} が${why}のため、予備のモデル ${to} で生成しました`
-      + '(⚙設定 → Gemini の「予備のモデル」で変えられます)。');
+    // 予備を呼ぶ前に出るので「生成します」(予備も失敗したらエラーが続けて出る)。
+    // 1日の上限ならその日のうち、混雑・応答なしなら5分間は予備を使い続ける
+    // (lib/gemini.js の stickyFallbacks)。
+    const span = reason === 'daily_quota' ? '今日のうちは' : 'しばらく(5分間)は';
+    notify(`選んだモデル ${from} が${why}のため、予備のモデル ${to} で生成します。`
+      + `${span}予備を使います(⚙設定 → Gemini の「予備のモデル」で変えられます)。`);
   });
 }
 

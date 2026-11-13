@@ -251,7 +251,8 @@ class AnkiTTSApp(_BaseTk):
         gemini_client.FALLBACK_MODEL = self._gemini_fallback_model
         gemini_client.ON_MODEL_FALLBACK = lambda src, dst, reason: self.after(
             0, lambda: self.log(
-                f"選んだモデル {src} が使えなかったため({reason})、予備のモデル {dst} で生成します。"
+                f"選んだモデル {src} が使えなかったため({reason})、予備のモデル {dst} で生成します"
+                f"({'今日のうち' if reason == 'daily_quota' else '5分間'}は予備を使います)。"
             ),
         )
         self.ai_ask_generating_var = tk.BooleanVar(value=False)

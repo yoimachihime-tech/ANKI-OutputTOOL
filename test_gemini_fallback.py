@@ -52,6 +52,7 @@ NO_SWITCH = {
 
 def run(fail_primary, primary="gemini-3.5-flash", fallback="gemini-flash-lite-latest"):
     used, notices = [], []
+    g._sticky_fallbacks.clear()
     g.FALLBACK_MODEL = fallback
     g.ON_MODEL_FALLBACK = lambda a, b, r: notices.append((a, b, r))
 
@@ -78,6 +79,41 @@ def run(fail_primary, primary="gemini-3.5-flash", fallback="gemini-flash-lite-la
     return text, error, used, notices
 
 
+def check_sticky():
+    """一度切り替えたら、次の呼び出しは最初から予備を使い、知らせは1回だけ。"""
+    used, notices = [], []
+    g._sticky_fallbacks.clear()
+    g.FALLBACK_MODEL = "gemini-flash-lite-latest"
+    g.ON_MODEL_FALLBACK = lambda a, b, r: notices.append(r)
+
+    def fake_urlopen(req, timeout=None):
+        model = re.search(r"/models/([^:]+):", req.full_url).group(1)
+        used.append(model)
+        if model == "gemini-3.5-flash":
+            raise SCENARIOS["文章用の1日の上限"]()
+        return _Resp(OK_BODY)
+
+    real = urllib.request.urlopen
+    urllib.request.urlopen = fake_urlopen
+    try:
+        g.call_gemini("a", "k", "gemini-3.5-flash")
+        first = len(used)
+        g.call_gemini("b", "k", "gemini-3.5-flash")
+        g.call_gemini("c", "k", "gemini-3.5-flash")
+        later = used[first:]
+        check(later == ["gemini-flash-lite-latest"] * 2 and len(notices) == 1,
+              "1日の上限で切り替えた後は最初から予備を使う(知らせは1回)")
+        used.clear()
+        g.FALLBACK_MODEL = "gemini-other-lite"
+        g.call_gemini("d", "k", "gemini-3.5-flash")
+        check(used[0] == "gemini-3.5-flash", "予備を変えたら選んだモデルから試し直す")
+    finally:
+        urllib.request.urlopen = real
+        g._sticky_fallbacks.clear()
+        g.FALLBACK_MODEL = ""
+        g.ON_MODEL_FALLBACK = None
+
+
 def main():
     print("gemini_client 予備のモデル")
     rescued = 0
@@ -97,6 +133,17 @@ def main():
     check(error is not None and "gemini-flash-lite-latest" not in used, "TTSのモデルは切り替えない")
     _, error, used, _ = run(SCENARIOS["503が続く"], fallback="gemini-3.5-flash")
     check(error is not None, "予備が選んだモデルと同じなら切り替えない")
+    # 点検で見つけた漏れ: -tts の後ろに続く名前(PC版の音声の一覧にある)
+    _, error, used, _ = run(SCENARIOS["503が続く"], primary="gemini-3.1-flash-tts-preview")
+    check(error is not None and "gemini-flash-lite-latest" not in used,
+          "TTSのプレビュー版(-tts-preview)も切り替えない")
+    # 接続の時間切れ(urllib は URLError(reason=TimeoutError) で返す)
+    text, _, used, _ = run(lambda: urllib.error.URLError(TimeoutError("timed out")))
+    check(text == "ok" and used[-1] == "gemini-flash-lite-latest", "接続の時間切れでも予備へ切り替える")
+    # 回線そのものの失敗は予備でも同じなので切り替えない
+    _, error, used, _ = run(lambda: urllib.error.URLError(OSError("getaddrinfo failed")))
+    check(error is not None and "gemini-flash-lite-latest" not in used, "時間切れ以外の通信失敗は切り替えない")
+    check_sticky()
     print("全部OK" if failures == 0 else f"{failures} 件NG")
     return 0 if failures == 0 else 1
 

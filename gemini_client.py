@@ -180,6 +180,47 @@ def _is_timeout(e: BaseException) -> bool:
     return isinstance(reason, TimeoutError) or "timed out" in str(e)
 
 
+_TTS_MODEL_RE = re.compile(r"-tts(\b|-|$)", re.IGNORECASE)
+
+
+def is_gemini_tts_model(name: str) -> bool:
+    """音声合成用のモデルか(docs/lib/gemini.js の isGeminiTtsModel と同じ判定。
+    gemini-3.1-flash-tts-preview のように -tts の後ろに続く名前も拾う)。"""
+    return bool(_TTS_MODEL_RE.search(name or ""))
+
+
+# 一度切り替えたら、しばらくは最初から予備を使う(2026-11-13の点検で追加)。
+# 毎回まず混んだモデルを試すと、1日の上限ではその日のあいだ429を1回ずつむだに
+# 投げ、時間切れでは呼ぶたびに待たされる。
+# {選んだモデル: (予備, 期限の印)}。期限の印は ("day", 太平洋時間の日付) か
+# ("until", 時刻)。docs/lib/gemini.js の stickyFallbacks と同じ考え方。
+_STICKY_FALLBACK_SECONDS = 300
+_sticky_fallbacks = {}
+
+
+def _pacific_date() -> str:
+    """無料枠の1日の区切り(太平洋時間)のおおよその日付。夏時間は無視する
+    (ずれても予備を使う時間が1時間延びる・縮むだけ)。"""
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - 8 * 3600))
+
+
+def _sticky_active(model: str, fallback: str) -> bool:
+    entry = _sticky_fallbacks.get(model)
+    if not entry or entry[0] != fallback:
+        return False
+    kind, value = entry[1]
+    alive = (value == _pacific_date()) if kind == "day" else (time.time() < value)
+    if not alive:
+        _sticky_fallbacks.pop(model, None)
+    return alive
+
+
+def _remember_fallback(model: str, fallback: str, reason: str) -> None:
+    mark = (("day", _pacific_date()) if reason == "daily_quota"
+            else ("until", time.time() + _STICKY_FALLBACK_SECONDS))
+    _sticky_fallbacks[model] = (fallback, mark)
+
+
 def _post_gemini_request(url: str, body: dict, api_key: str, timeout: int,
                          max_retries: int = _MAX_RETRIES) -> dict:
     """予備のモデルへの切り替えを含めた入口。中身は _post_to_model。"""
@@ -187,20 +228,24 @@ def _post_gemini_request(url: str, body: dict, api_key: str, timeout: int,
     model = urllib.parse.unquote(m.group(1)) if m else ""
     fallback = (FALLBACK_MODEL or "").strip()
     if (not fallback or not model or fallback == model
-            or model.endswith("-tts") or fallback.endswith("-tts")):
+            or is_gemini_tts_model(model) or is_gemini_tts_model(fallback)):
         return _post_to_model(url, body, api_key, timeout, max_retries)
+    fb_url = url.replace(f"/models/{m.group(1)}:", f"/models/{urllib.parse.quote(fallback)}:", 1)
+    if _sticky_active(model, fallback):
+        return _post_to_model(fb_url, body, api_key, timeout, max_retries)
     try:
         # PC版はもともと時間切れをやり直さない(すぐ予備へ回る)。
         return _post_to_model(url, body, api_key, timeout, max_retries)
     except GeminiClientError as e:
         if not getattr(e, "can_switch_model", False):
             raise
+        reason = getattr(e, "switch_reason", "")
+        _remember_fallback(model, fallback, reason)
         if ON_MODEL_FALLBACK:
             try:
-                ON_MODEL_FALLBACK(model, fallback, getattr(e, "switch_reason", ""))
+                ON_MODEL_FALLBACK(model, fallback, reason)
             except Exception:  # noqa: BLE001  知らせの失敗で生成を止めない
                 pass
-        fb_url = url.replace(f"/models/{m.group(1)}:", f"/models/{urllib.parse.quote(fallback)}:", 1)
         try:
             return _post_to_model(fb_url, body, api_key, timeout, max_retries)
         except GeminiClientError as e2:

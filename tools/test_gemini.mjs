@@ -267,6 +267,7 @@ console.log('\n[6] 選んだモデルが使えないときの予備のモデル(
   const run = async (failPrimary, { primary = 'gemini-3.5-flash', fallback = 'gemini-flash-lite-latest' } = {}) => {
     const used = [];
     const notices = [];
+    mod.clearStickyFallbacks?.();
     mod.setFallbackModel?.(fallback);
     mod.setModelFallbackListener?.((info) => notices.push(info));
     globalThis.fetch = async (url) => {
@@ -332,7 +333,46 @@ console.log('\n[6] 選んだモデルが使えないときの予備のモデル(
     else fail(`TTSモデルが文章用の予備へ切り替わった(used=${r.used.join(',')})`);
   }
   {
+    // TTS のプレビュー版の名前(-tts の後ろに続く形)も切り替えない(点検で見つけた漏れ)。
+    const r = await run(scenarios['503が続く'], { primary: 'gemini-3.1-flash-tts-preview' });
+    if (r.error && !r.used.includes('gemini-flash-lite-latest')) ok('TTSのプレビュー版(-tts-preview)も切り替えない');
+    else fail(`-tts-preview が予備へ切り替わった(used=${r.used.join(',')})`);
+  }
+  {
+    // 一度切り替えたら、次の呼び出しは最初から予備を使い、知らせも重ねて出さない。
+    mod.clearStickyFallbacks();
+    mod.setFallbackModel('gemini-flash-lite-latest');
+    const notices = [];
+    mod.setModelFallbackListener((info) => notices.push(info));
+    const used = [];
+    globalThis.fetch = async (url) => {
+      const m = modelOf(url);
+      used.push(m);
+      return m === 'gemini-3.5-flash' ? scenarios['文章用の1日の上限']() : okBody;
+    };
+    await mod.callGemini('a', 'k', 'gemini-3.5-flash');
+    const firstCount = used.length;
+    await mod.callGemini('b', 'k', 'gemini-3.5-flash');
+    await mod.callGemini('c', 'k', 'gemini-3.5-flash');
+    const later = used.slice(firstCount);
+    if (later.length === 2 && later.every((m) => m === 'gemini-flash-lite-latest') && notices.length === 1) {
+      ok('1日の上限で切り替えた後は、最初から予備を使う(むだな429を投げない・知らせは1回)');
+    } else {
+      fail(`切り替え後も選んだモデルを試している(used=${used.join(',')}, notices=${notices.length})`);
+    }
+    // 予備を変えたら、前の記録は使わない(選んだモデルから試し直す)。
+    used.length = 0;
+    mod.setFallbackModel('gemini-other-lite');
+    await mod.callGemini('d', 'k', 'gemini-3.5-flash');
+    if (used[0] === 'gemini-3.5-flash') ok('予備のモデルを変えたら、選んだモデルから試し直す');
+    else fail(`予備を変えても古い記録を使った(used=${used.join(',')})`);
+    mod.clearStickyFallbacks();
+    mod.setFallbackModel('');
+    mod.setModelFallbackListener(null);
+  }
+  {
     // 予備まで失敗したら、両方のモデル名が分かるエラーにする。
+    mod.clearStickyFallbacks?.();
     mod.setFallbackModel?.('gemini-flash-lite-latest');
     globalThis.fetch = async () => ({ ok: false, status: 503, text: async () => 'UNAVAILABLE' });
     try {
