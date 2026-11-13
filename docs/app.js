@@ -21,29 +21,29 @@ import {
   generateShuujukuItemsFromSentences, generateShuujukuItemFromPhrases,
   phraseExampleCount, phraseExamplesMayOmit, MAX_PHRASE_EXAMPLES,
   correctEnglishText, consolidateNoErrorCorrections, listModels, isNonTextModel, isGeminiTtsModel,
-  isMeaningItem,
+  isMeaningItem, setFallbackModel, setModelFallbackListener,
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21に付けた。穴あき例文 example_blank の生成を足したため、古い
 //  gemini.js を掴んだままだと ExampleBlank が空のカードが出力される)。
 // 2026-10-05: lib/tts.js も Gemini TTS のために gemini.js を import するように
 // なった。**tts.js 側の `?v=` と必ず同じ値にすること**(URLが違うと同じ
 // モジュールが2つ読み込まれる)。
-} from './lib/gemini.js?v=20261026b';
+} from './lib/gemini.js?v=20261113a';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21: 一括出力タブのために buildApkg を複数種別対応にしたため、
 // 古い apkg.js が使われると groups 指定が無視されてしまう)。
 // apkg.js は app.js からしか import されていない。
-import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261026b';
+import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261113a';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-20: 習熟用のフィールド構成をv2へ変えた際、ここが無かったために
 // ブラウザが古い lib/shuujuku.js を読み続け、旧Num/Content形式のカードが
 // 出力され続けた)。shuujuku.js は app.js からしか import されていない。
 import {
   buildFieldsReadyItem, buildFieldsReadyItems, getNextNum, advanceNextNum,
-} from './lib/shuujuku.js?v=20261026b';
+} from './lib/shuujuku.js?v=20261113a';
 import {
   getNextDue, setNextDue, advanceNextDue, DUE_COUNTER_KEYS,
-} from './lib/dueCounter.js?v=20261026b';
+} from './lib/dueCounter.js?v=20261113a';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21に付けた。読み上げテキストの組み立てを変えたため、古い tts.js を
 //  掴んだままだと「Ex1.」等が読み上げに残り続ける。tts.js を import している
@@ -54,7 +54,7 @@ import {
   listCloudVoices, PREBUILT_VOICES, prebuiltVoiceLabel, chirp3VoiceName, languageCodeFromVoiceName,
   GEMINI_TTS_MODELS, DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, DEFAULT_CLOUD_VOICE,
   geminiTtsSupportsStyle, TTS_ENGINE_GEMINI, TTS_ENGINE_CLOUD, DEFAULT_TEST_TEXT,
-} from './lib/tts.js?v=20261026b';
+} from './lib/tts.js?v=20261113a';
 import {
   getAccessToken, clearAccessToken, signOut, isSignedIn,
   beginAuthCodeFlow, completeAuthCodeFlowIfReturning,
@@ -64,16 +64,16 @@ import {
 // 更新しないため、これが無いとブラウザが古い lib/sheets.js を使い続ける。
 // **他から import されていないモジュールにだけ付けること**——同じモジュールを
 // 別々のURLで読むと実体が2つでき、ここでは accessToken などの状態が二重になる。
-} from './lib/sheets.js?v=20261026b';
-import * as dailyconv from './lib/dailyconv.js?v=20261026b';
+} from './lib/sheets.js?v=20261113a';
+import * as dailyconv from './lib/dailyconv.js?v=20261113a';
 import {
   getAllUsage, getUsage, usageSummary, clearCounts, clearLearnedLimits,
-} from './lib/quota.js?v=20261026b';
+} from './lib/quota.js?v=20261113a';
 import {
   newSyncId, ensureItemIds, mergeStock, capacityPercent, parseIdArray,
   exceedsSyncLimit, SYNC_VALUE_LIMIT, CAPACITY_WARN_PERCENT, pruneTombstoneIds,
   isUnreadableJsonArray,
-} from './lib/sync.js?v=20261026b';
+} from './lib/sync.js?v=20261113a';
 
 // フィルターチェックボックスの状態をlocalStorageに永続化する際のキー接頭辞
 // (bindPersistentCheckbox()参照)。init()がモジュール読み込み直後に即時
@@ -122,6 +122,14 @@ const MODEL_CUSTOM_VALUE = '__custom__';
  */
 const DEFAULT_TEXT_MODEL = 'gemini-flash-latest';
 
+/**
+ * 予備のモデルの既定値(2026-11-13)。選んだモデルが混雑・時間切れ・1日の上限で
+ * 使えないとき、lib/gemini.js がこれへ1回だけ切り替える。Google が最新の
+ * Flash-Lite を指す別名なので、モデルが入れ替わってもここを直さずに済む。
+ * 空文字(「使わない」)なら切り替えない。TDZ の理由で先頭側に置く。
+ */
+const DEFAULT_FALLBACK_MODEL = 'gemini-flash-lite-latest';
+
 // 状態表示の自動非表示(2026-07-30追加)用の定数。init()がモジュール読み込み
 // 直後に即時呼び出され、その中の同期処理(updateGoogleAuthStatus→setStatus)
 // がこれらを参照するため、FILTER_STORAGE_PREFIXと同じ理由でモジュール先頭側に
@@ -154,6 +162,8 @@ const APP_LOG_MAX = 50;
 const STORAGE = {
   apiKey: 'anki_tool_gemini_api_key',
   model: 'anki_tool_gemini_model',
+  // 予備のモデル(2026-11-13)。キーが無い=既定、空文字=使わない。
+  fallbackModel: 'anki_tool_gemini_fallback_model',
   // 「一覧を取得」で得たモデル名の一覧(2026-08-06追加)。以前はdatalistへ
   // 直接流し込むだけで保存しておらず、ページを開き直すたびに候補が空に
   // 戻っていた(毎回「一覧を取得」を押し直す必要があった)。
@@ -399,6 +409,7 @@ async function init() {
   if (launchEl && !isMobileBrowser()) launchEl.hidden = false;
 
   renderModelOptions(loadCachedModels(), localStorage.getItem(STORAGE.model) || DEFAULT_TEXT_MODEL);
+  restoreFallbackModel();
   restoreTtsSettings();
   $('google-client-id').value = localStorage.getItem(STORAGE.googleClientId) || '';
   // Worker URL は既定値を持たせてある(2026-08-05)。新しい端末で使い始めるとき、
@@ -748,6 +759,7 @@ function bindEvents() {
     updateTtsSummary(); // Gemini TTS はこのキーを使う
   });
   on('model', 'change', onModelChanged);
+  on('fallback-model', 'change', onFallbackModelChanged);
   on('clear-key', 'click', onClearKey);
   on('fetch-models', 'click', onFetchModels);
 
@@ -1383,6 +1395,62 @@ function renderModelOptions(names, current) {
   sel.value = value || list[0] || '';
 }
 
+// ---------------------------------------------------------------------------
+// 予備のモデル(2026-11-13)。切り替えの判断は lib/gemini.js が行い、ここは
+// 設定欄と「切り替えました」の知らせだけを持つ。経緯は CLAUDE.md
+// 「選んだモデルが使えないときの予備のモデル」。
+// ---------------------------------------------------------------------------
+
+/** 保存済みの予備のモデル(キーが無ければ既定、空文字は「使わない」)。 */
+function savedFallbackModel() {
+  const v = localStorage.getItem(STORAGE.fallbackModel);
+  return v === null ? DEFAULT_FALLBACK_MODEL : v.trim();
+}
+
+/** 予備のモデルの <option> を作る。候補は文章用モデルの一覧と同じ。 */
+function renderFallbackModelOptions(current) {
+  const sel = $('fallback-model');
+  if (!sel) return;
+  const value = (current || '').trim();
+  const list = [...new Set([DEFAULT_FALLBACK_MODEL, ...loadCachedModels()]
+    .filter((n) => n && !isNonTextModel(n)))];
+  if (value && !list.includes(value)) list.unshift(value);
+  sel.textContent = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = '使わない(切り替えない)';
+  sel.appendChild(none);
+  for (const name of list) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name === DEFAULT_FALLBACK_MODEL ? `${name}(既定)` : name;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+}
+
+function applyFallbackModel(value) {
+  setFallbackModel(value);
+  setModelFallbackListener(({ from, to, reason }) => {
+    const why = { overloaded: '混雑', timeout: '応答なし', daily_quota: '1日の上限' }[reason] || '使えない';
+    notify(`選んだモデル ${from} が${why}のため、予備のモデル ${to} で生成しました`
+      + '(⚙設定 → Gemini の「予備のモデル」で変えられます)。');
+  });
+}
+
+function restoreFallbackModel() {
+  const value = savedFallbackModel();
+  renderFallbackModelOptions(value);
+  applyFallbackModel(value);
+}
+
+function onFallbackModelChanged() {
+  const value = ($('fallback-model').value || '').trim();
+  localStorage.setItem(STORAGE.fallbackModel, value);
+  applyFallbackModel(value);
+  markSettingsChanged();
+}
+
 /** 指定の値が候補に無ければ足す(select は options に無い値を代入できないため)。 */
 function ensureModelOption(value) {
   const v = (value || '').trim();
@@ -1429,6 +1497,7 @@ async function onFetchModels() {
     const ttsModels = names.filter(isGeminiTtsModel);
     localStorage.setItem(STORAGE.modelList, JSON.stringify(textModels));
     renderModelOptions(textModels, $('model').value.trim());
+    renderFallbackModelOptions(savedFallbackModel());
     // TTS用のモデルは「TTS音声」の Gemini TTS モデル欄へ回す(2026-10-05)。
     if (ttsModels.length) {
       localStorage.setItem(STORAGE.ttsGeminiModelList, JSON.stringify(ttsModels));
@@ -3412,6 +3481,8 @@ function restoreStateAfterAuthRedirect() {
 /** 同期する設定項目(入力欄のID → localStorageキー)。 */
 const SYNCED_SETTING_FIELDS = [
   { el: 'model', key: STORAGE.model, type: 'text' },
+  // 2026-11-13追加。空文字(「使わない」)も同期する。
+  { el: 'fallback-model', key: STORAGE.fallbackModel, type: 'text', allowEmpty: true },
   // tts-lang は tts-voice より先に戻すこと(音声の選択肢は言語ごとに作り直すため)。
   { el: 'tts-lang', key: STORAGE.ttsLang, type: 'text' },
   { el: 'tts-voice', key: STORAGE.ttsVoice, type: 'text' },
@@ -3483,6 +3554,7 @@ function mergeRemoteSettings(remoteJson) {
       // <select> は候補に無い値をそのまま代入しても入らない(空文字になる)。
       // 先に候補へ足しておくこと(2026-08-06、2026-10-05にTTSの欄にも広げた)。
       if (f.el === 'model') ensureModelOption(s);
+      else if (f.el === 'fallback-model') renderFallbackModelOptions(s);
       else if (f.el === 'tts-lang') renderTtsLanguageOptions(s);
       else if (f.el === 'tts-voice') renderCloudVoiceOptions(s);
       else if (el.tagName === 'SELECT') selectValueEnsured(el, s);
@@ -3491,6 +3563,7 @@ function mergeRemoteSettings(remoteJson) {
     }
   }
   localStorage.setItem(SETTINGS_UPDATED_AT_KEY, remoteAt);
+  applyFallbackModel(savedFallbackModel());
   updateTtsEngineView();
   return true;
 }

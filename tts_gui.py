@@ -243,6 +243,17 @@ class AnkiTTSApp(_BaseTk):
             value=self._config.get("gemini_model", gemini_client.DEFAULT_TEXT_MODEL)
         )
         self.gemini_models_cache = self._config.get("gemini_models_cache", [])
+        # 予備のモデル(2026-11-13)。選んだモデルが混雑・時間切れ・1日の上限のとき
+        # gemini_client がこれへ1回だけ切り替える。空文字なら使わない。
+        # 画面の欄は無く config.json の "gemini_fallback_model" で変える。
+        self._gemini_fallback_model = str(self._config.get(
+            "gemini_fallback_model", gemini_client.DEFAULT_FALLBACK_MODEL)).strip()
+        gemini_client.FALLBACK_MODEL = self._gemini_fallback_model
+        gemini_client.ON_MODEL_FALLBACK = lambda src, dst, reason: self.after(
+            0, lambda: self.log(
+                f"選んだモデル {src} が使えなかったため({reason})、予備のモデル {dst} で生成します。"
+            ),
+        )
         self.ai_ask_generating_var = tk.BooleanVar(value=False)
 
         self._cancel_event = threading.Event()
@@ -4647,6 +4658,7 @@ class AnkiTTSApp(_BaseTk):
             "gemini_api_key": self.gemini_api_key_var.get(),
             "gemini_model": self.gemini_model_var.get(),
             "gemini_models_cache": self.gemini_models_cache,
+            "gemini_fallback_model": self._gemini_fallback_model,
             "show_notes_pane": getattr(self, "_mid_visible", True),
             "show_preview_pane": getattr(self, "_right_visible", True),
             "notes_pane_width": getattr(self, "_mid_saved_width", 320),

@@ -245,5 +245,107 @@ console.log('\n[5] まとめて生成の対応付け・途中で止まったと�
   }
 }
 
+console.log('\n[6] 選んだモデルが使えないときの予備のモデル(2026-11-13)');
+
+{
+  const mod = await import(new URL('../docs/lib/gemini.js', import.meta.url));
+  const okBody = { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+  const modelOf = (url) => decodeURIComponent(String(url).match(/models\/([^:]+):/)[1]);
+  const timeoutError = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+
+  // 選んだモデル(primary)が失敗する形ごとに、予備(lite)なら答える偽の通信を作る。
+  const scenarios = {
+    '503が続く': () => ({ ok: false, status: 503, text: async () => '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}' }),
+    '時間切れ': () => { throw timeoutError(); },
+    '文章用の1日の上限': () => ({ ok: false, status: 429, text: async () => 'Quota exceeded for quota metric GenerateRequestsPerDayPerProjectPerModel-FreeTier' }),
+  };
+  const shouldNotSwitch = {
+    '前払いクレジット切れ': () => ({ ok: false, status: 429, text: async () => 'Your prepayment credits are depleted.' }),
+    'キーの誤り(400)': () => ({ ok: false, status: 400, text: async () => 'API key not valid' }),
+  };
+
+  const run = async (failPrimary, { primary = 'gemini-3.5-flash', fallback = 'gemini-flash-lite-latest' } = {}) => {
+    const used = [];
+    const notices = [];
+    mod.setFallbackModel?.(fallback);
+    mod.setModelFallbackListener?.((info) => notices.push(info));
+    globalThis.fetch = async (url) => {
+      const m = modelOf(url);
+      used.push(m);
+      if (m === primary) return failPrimary();
+      return okBody;
+    };
+    let text = null;
+    let error = null;
+    try { text = await mod.callGemini('hello', 'k', primary); } catch (e) { error = e; }
+    mod.setFallbackModel?.('');
+    mod.setModelFallbackListener?.(null);
+    return { text, error, used, notices };
+  };
+
+  // 物差し: 予備で救えるべき形のうち、いくつ成功したか(直す前は 0/3)。
+  let rescued = 0;
+  for (const [name, failPrimary] of Object.entries(scenarios)) {
+    const r = await run(failPrimary);
+    const switched = r.text === 'ok' && r.used.at(-1) === 'gemini-flash-lite-latest';
+    if (switched) rescued += 1;
+    if (switched && r.notices.length === 1 && r.notices[0].from === 'gemini-3.5-flash'
+        && r.notices[0].to === 'gemini-flash-lite-latest') {
+      ok(`${name}: 予備のモデルで成功し、切り替えたことを知らせる(呼んだ順 ${r.used.join(' → ')})`);
+    } else {
+      fail(`${name}: 予備へ切り替わらない(used=${r.used.join(',')}, notices=${r.notices.length}, err=${r.error?.message?.slice(0, 80)})`);
+    }
+  }
+  console.log(`  物差し: 予備で救えた形 ${rescued}/${Object.keys(scenarios).length}`);
+
+  {
+    // 時間切れのときは、混んだモデルへやり直さずにすぐ予備へ(待ち時間を延ばさない)。
+    const r = await run(scenarios['時間切れ']);
+    const primaryCalls = r.used.filter((m) => m === 'gemini-3.5-flash').length;
+    if (primaryCalls === 1) ok('時間切れは選んだモデルへやり直さず、すぐ予備へ切り替える');
+    else fail(`時間切れで選んだモデルを ${primaryCalls} 回呼んだ(1回のはず)`);
+  }
+
+  for (const [name, failPrimary] of Object.entries(shouldNotSwitch)) {
+    const r = await run(failPrimary);
+    if (r.error && !r.used.includes('gemini-flash-lite-latest') && r.notices.length === 0) {
+      ok(`${name}: 予備へは切り替えない(モデルを変えても直らないため)`);
+    } else {
+      fail(`${name}: 予備へ切り替えてしまった(used=${r.used.join(',')})`);
+    }
+  }
+
+  {
+    const r = await run(scenarios['503が続く'], { fallback: '' });
+    if (r.error && r.used.every((m) => m === 'gemini-3.5-flash')) ok('予備が「使わない」なら今までどおり選んだモデルだけ');
+    else fail(`予備なしなのに別のモデルを呼んだ(used=${r.used.join(',')})`);
+  }
+  {
+    const r = await run(scenarios['503が続く'], { fallback: 'gemini-3.5-flash' });
+    if (r.error && r.notices.length === 0) ok('予備が選んだモデルと同じなら切り替えない(同じ物を呼び直さない)');
+    else fail('予備が同じモデルなのに切り替えた');
+  }
+  {
+    // 音声合成(TTS)のモデルは文章用の予備へ替えない(音声が返らなくなる)。
+    const r = await run(scenarios['503が続く'], { primary: 'gemini-3.8-flash-tts' });
+    if (r.error && !r.used.includes('gemini-flash-lite-latest')) ok('音声合成(TTS)のモデルは予備へ切り替えない');
+    else fail(`TTSモデルが文章用の予備へ切り替わった(used=${r.used.join(',')})`);
+  }
+  {
+    // 予備まで失敗したら、両方のモデル名が分かるエラーにする。
+    mod.setFallbackModel?.('gemini-flash-lite-latest');
+    globalThis.fetch = async () => ({ ok: false, status: 503, text: async () => 'UNAVAILABLE' });
+    try {
+      await callGemini('hello', 'k', 'gemini-3.5-flash');
+      fail('両方失敗したら例外を投げるべき');
+    } catch (e) {
+      if (e.message.includes('gemini-3.5-flash') && e.message.includes('gemini-flash-lite-latest')) {
+        ok('予備も失敗したら、両方のモデル名が入ったエラーにする');
+      } else fail(`両方失敗のエラーにモデル名が無い: ${e.message.slice(0, 120)}`);
+    }
+    mod.setFallbackModel?.('');
+  }
+}
+
 console.log(`\n${failures === 0 ? '✅ 全テスト成功' : `❌ ${failures} 件失敗`}`);
 process.exit(failures === 0 ? 0 : 1);

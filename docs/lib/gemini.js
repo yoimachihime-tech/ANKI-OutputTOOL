@@ -14,7 +14,7 @@
 // クロスオリジン要求を許可しているため、プロキシ無しで直接呼べる
 // (2026-07-28 に実測して確認済み)。
 
-import { recordRequest, learnDailyQuotaLimit, usageSummary } from './quota.js?v=20261026b';
+import { recordRequest, learnDailyQuotaLimit, usageSummary } from './quota.js?v=20261113a';
 
 const ENDPOINT_TMPL =
   'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
@@ -34,6 +34,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * ふつうは1分以内に返るので、十分に余裕を見た値にしてある。
  */
 const GEMINI_REQUEST_TIMEOUT_MS = 180000;
+
+/**
+ * 予備のモデルがあるとき、選んだモデルを待つ上限(2026-11-13)。混雑時の実測で
+ * gemini-flash-latest は「AIに質問」に145秒かかり、予備の Flash-Lite は同じ生成を
+ * 4〜10秒で返した。混んだモデルを180秒待つより、ここで切り上げて予備へ回す。
+ */
+const PRIMARY_TIMEOUT_WITH_FALLBACK_MS = 90000;
 
 function timeoutSignal(ms) {
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
@@ -137,6 +144,70 @@ function describeError(status, detail) {
 async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_RETRIES } = {}) {
   if (!apiKey) throw new GeminiError('Gemini APIキーが設定されていません。');
 
+  const fallback = fallbackModelFor(model);
+  if (!fallback) return postToModel(requestBody, apiKey, model, { maxRetries });
+
+  try {
+    // 予備があるときは、混んだモデルで長く待たない(時間切れはやり直さない)。
+    return await postToModel(requestBody, apiKey, model, {
+      maxRetries, retryOnTimeout: false, timeoutMs: PRIMARY_TIMEOUT_WITH_FALLBACK_MS,
+    });
+  } catch (e) {
+    if (!e?.canSwitchModel) throw e;
+    try {
+      modelFallbackListener?.({ from: model, to: fallback, reason: e.switchReason || '' });
+    } catch { /* 知らせの失敗で生成を止めない */ }
+    try {
+      return await postToModel(requestBody, apiKey, fallback, { maxRetries });
+    } catch (e2) {
+      throw new GeminiError(
+        `選んだモデル(${model})が使えなかったため予備のモデル(${fallback})でも試しましたが、失敗しました。\n`
+        + `・${model}: ${e.message}\n・${fallback}: ${e2.message}`,
+      );
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 予備のモデル(2026-11-13)
+//
+// 選んだモデルが「いまは使えない」とき(混雑の5xx・時間切れ・文章用の1日の
+// 上限)は、予備のモデルへ1回だけ切り替えて呼び直す。同じ種類の件
+// (2026-07-28の503、2026-08-06の1日の上限、2026-10-26の時間切れ)は、
+// どれも「⚙設定でモデルを切り替えて」と案内するだけで毎回手で直していた。
+// 予備のモデル名は画面(app.js)が設定から渡す。ここでは既定を持たない
+// (=使わない)ので、設定を読まない呼び出し元・試験の動きは変わらない。
+// 切り替えない場合(前払い切れ・設定の誤り・TTS)の理由は CLAUDE.md を参照。
+// ---------------------------------------------------------------------------
+
+let fallbackModel = '';
+let modelFallbackListener = null;
+
+/** 予備のモデル名を決める(空文字なら使わない)。 */
+export function setFallbackModel(name) {
+  fallbackModel = String(name || '').trim();
+}
+
+/** 予備へ切り替えたときに呼ばれる関数 ({from, to, reason}) を決める。 */
+export function setModelFallbackListener(fn) {
+  modelFallbackListener = typeof fn === 'function' ? fn : null;
+}
+
+function fallbackModelFor(model) {
+  if (!fallbackModel || fallbackModel === model) return '';
+  // 音声合成のモデルを文章用の予備に替えると音声が返らない。
+  if (isGeminiTtsModel(model) || isGeminiTtsModel(fallbackModel)) return '';
+  return fallbackModel;
+}
+
+/** 予備へ切り替えれば直りうるエラー(選んだモデルの問題)の印を付ける。 */
+function switchableError(message, reason) {
+  return Object.assign(new GeminiError(message), { canSwitchModel: true, switchReason: reason });
+}
+
+async function postToModel(requestBody, apiKey, model, {
+  maxRetries = MAX_RETRIES, retryOnTimeout = true, timeoutMs = GEMINI_REQUEST_TIMEOUT_MS,
+} = {}) {
   const url = ENDPOINT_TMPL.replace('{model}', encodeURIComponent(model));
   const body = JSON.stringify(requestBody);
 
@@ -152,17 +223,29 @@ async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body,
-        signal: timeoutSignal(GEMINI_REQUEST_TIMEOUT_MS),
+        signal: timeoutSignal(timeoutMs),
       });
     } catch (e) {
       // 通信の失敗・応答待ちの打ち切り(2026-10-26)。以前は応答が返ってこないと
       // 「生成中...」のまま止まり続け、1回の通信エラーでも即座に失敗していた。
-      lastDetail = e?.name === 'TimeoutError'
-        ? `${GEMINI_REQUEST_TIMEOUT_MS / 1000}秒待っても応答がありませんでした。`
+      const timedOut = e?.name === 'TimeoutError';
+      lastDetail = timedOut
+        ? `${timeoutMs / 1000}秒待っても応答がありませんでした。`
         : String(e?.message || e);
+      if (timedOut && !retryOnTimeout) {
+        // 混んだモデルに同じ長さだけ待ち直さず、予備へ回す(2026-11-13)。
+        throw switchableError(`${model} が応答しませんでした(${lastDetail})`, 'timeout');
+      }
       if (attempt < maxRetries - 1) {
         await sleep(2000 * (attempt + 1));
         continue;
+      }
+      if (timedOut) {
+        throw switchableError(
+          `Gemini APIが応答しませんでした(モデルが混み合っている可能性があります)。\n`
+          + `⚙設定で別のモデルを選ぶか、時間をおいてもう一度お試しください。\n詳細: ${lastDetail}`,
+          'timeout',
+        );
       }
       throw new GeminiError(`Gemini APIに接続できませんでした。通信状態を確認して、もう一度お試しください。\n詳細: ${lastDetail}`);
     }
@@ -201,12 +284,13 @@ async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_
         );
       }
       if (isDailyQuotaError(lastDetail)) {
-        throw new GeminiError(
+        throw switchableError(
           `Gemini APIの1日あたりのリクエスト数上限に達しました(${model}: ${usageSummary(model)})。`
           + '時間を置いてもすぐには回復しないため、リトライは行わず打ち切りました。\n'
           + '上限は太平洋時間の深夜にリセットされます。それまで待つか、⚙設定 → Gemini の'
           + '「モデル(カードの文章を作るAI)」を別のものに切り替えてください(上限はモデルごと。'
           + `使用状況は⚙設定の「Gemini APIの使用状況」で確認できます)。\n詳細: ${lastDetail}`,
+          'daily_quota',
         );
       }
       if (attempt < maxRetries - 1) {
@@ -226,9 +310,10 @@ async function postGeminiRequest(requestBody, apiKey, model, { maxRetries = MAX_
         await sleep(2000 * (attempt + 1));
         continue;
       }
-      throw new GeminiError(
+      throw switchableError(
         'Gemini APIが一時的に混雑しています(モデルの需要が高い状態)。'
-        + `しばらく時間をおいてから再試行してください。\n詳細: ${lastDetail}`,
+        + `しばらく時間をおくか、⚙設定で別のモデルを選んでください。\n詳細: ${lastDetail}`,
+        'overloaded',
       );
     }
 

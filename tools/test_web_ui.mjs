@@ -378,6 +378,10 @@ let geminiCalls = 0;
 const geminiTtsRequests = [];
 /** true の間、Gemini TTS は1日の上限(429)を返す([37]) */
 let geminiTtsDailyQuota = false;
+/** この名前のモデルへの文章生成は 503(混雑)を返す([38]、2026-11-13) */
+let geminiOverloadedModel = '';
+/** 文章生成で実際に呼ばれたモデル名(順番) */
+const geminiTextModelsUsed = [];
 
 /** Gemini TTS が返す想定の WAV(24kHz・モノラル・16bit、0.1秒の正弦波・振幅0.5)。 */
 const FAKE_WAV_BASE64 = (() => {
@@ -428,6 +432,11 @@ globalThis.fetch = async (url, init = {}) => {
           candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/wav', data: FAKE_WAV_BASE64 } }] } }],
         }),
       };
+    }
+    const calledModel = decodeURIComponent((u.match(/models\/([^:]+):/) || [])[1] || '');
+    geminiTextModelsUsed.push(calledModel);
+    if (geminiOverloadedModel && calledModel === geminiOverloadedModel) {
+      return { ok: false, status: 503, text: async () => '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}' };
     }
     geminiCalls += 1;
     const isCorrectionRequest = typeof init.body === 'string' && init.body.includes('system_instruction');
@@ -2894,6 +2903,63 @@ console.log('\n[37] Gemini TTS が1日の上限に当たっても、カードは
 
   $('tts-engine').value = 'cloud';
   $('tts-engine').dispatchEvent(new window.Event('change'));
+  $('word-clear-stock').click();
+  await sleep(20);
+}
+
+// ===========================================================================
+// [38] 選んだモデルが混雑しているときの予備のモデル(2026-11-13)
+// ===========================================================================
+console.log('\n[38] 選んだモデルが混雑しているとき、予備のモデルで生成する');
+{
+  if ($('fallback-model').value === 'gemini-flash-lite-latest') {
+    ok('予備のモデルの既定は gemini-flash-lite-latest');
+  } else {
+    fail(`予備のモデルの既定が想定外: ${JSON.stringify($('fallback-model').value)}`);
+  }
+
+  const chosen = $('model').value;
+  geminiOverloadedModel = chosen;
+  geminiTextModelsUsed.length = 0;
+  geminiMode = 'word';
+  geminiCalls = 0;
+  const before = JSON.parse(localStorage.getItem('anki_tool_word_stock') || '[]').length;
+  $('word-input').value = 'resilient | She is resilient.';
+  $('word-generate').click();
+  for (let i = 0; i < 200 && geminiCalls < 1; i += 1) await sleep(50);
+  await sleep(300);
+  geminiOverloadedModel = '';
+  const after = JSON.parse(localStorage.getItem('anki_tool_word_stock') || '[]').length;
+  const notice = $('app-notice').textContent;
+  if (after === before + 1 && geminiTextModelsUsed.at(-1) === 'gemini-flash-lite-latest') {
+    ok(`混雑した ${chosen} の代わりに予備で生成し、カードが追加された(呼んだ順 ${geminiTextModelsUsed.join(' → ')})`);
+  } else {
+    fail(`予備で生成されない: ${before}→${after}件 / ${geminiTextModelsUsed.join(',')} / ${$('word-generate-status').textContent.slice(0, 120)}`);
+  }
+  if (!$('app-notice').hidden && notice.includes('予備のモデル') && notice.includes(chosen)) {
+    ok('予備へ切り替えたことを画面上端で知らせる');
+  } else {
+    fail(`切り替えの知らせが出ていない: ${JSON.stringify(notice)}`);
+  }
+
+  // 「使わない」にすると切り替えず、今までどおりエラーになる
+  $('fallback-model').value = '';
+  $('fallback-model').dispatchEvent(new window.Event('change'));
+  geminiOverloadedModel = chosen;
+  geminiTextModelsUsed.length = 0;
+  $('word-input').value = 'tenacious | He is tenacious.';
+  $('word-generate').click();
+  for (let i = 0; i < 200 && !$('word-generate-status').classList.contains('error'); i += 1) await sleep(50);
+  geminiOverloadedModel = '';
+  if (geminiTextModelsUsed.every((m) => m === chosen) && $('word-generate-status').textContent.includes('混雑')) {
+    ok('予備を「使わない」にすると切り替えず、混雑のエラーを出す');
+  } else {
+    fail(`「使わない」でも切り替えた: ${geminiTextModelsUsed.join(',')}`);
+  }
+  if (localStorage.getItem('anki_tool_gemini_fallback_model') === '') ok('「使わない」も保存される');
+  else fail('予備のモデルの選択が保存されていない');
+  $('fallback-model').value = 'gemini-flash-lite-latest';
+  $('fallback-model').dispatchEvent(new window.Event('change'));
   $('word-clear-stock').click();
   await sleep(20);
 }

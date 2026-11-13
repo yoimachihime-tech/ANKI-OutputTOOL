@@ -151,8 +151,67 @@ def _is_billing_error(error_detail_text: str) -> bool:
     )
 
 
+# ---------------------------------------------------------------------------
+# 予備のモデル(2026-11-13)。docs/lib/gemini.js の setFallbackModel と同じ考え方:
+# 選んだモデルが混雑(5xx)・時間切れ・文章用の1日の上限で使えないときは、
+# 予備のモデルへ1回だけ切り替えて呼び直す。既定は空(=使わない)。呼び出し側
+# (tts_gui)が config.json の gemini_fallback_model から設定する。
+# 経緯は CLAUDE.md「選んだモデルが使えないときの予備のモデル」。
+# ---------------------------------------------------------------------------
+DEFAULT_FALLBACK_MODEL = "gemini-flash-lite-latest"
+FALLBACK_MODEL = ""
+# 予備へ切り替えたときに呼ばれる関数(from_model, to_model, reason)。
+ON_MODEL_FALLBACK = None
+
+_MODEL_IN_URL_RE = re.compile(r"/models/([^:/]+):")
+
+
+def _switchable(message: str, reason: str) -> "GeminiClientError":
+    err = GeminiClientError(message)
+    err.can_switch_model = True
+    err.switch_reason = reason
+    return err
+
+
+def _is_timeout(e: BaseException) -> bool:
+    if isinstance(e, TimeoutError):
+        return True
+    reason = getattr(e, "reason", None)
+    return isinstance(reason, TimeoutError) or "timed out" in str(e)
+
+
 def _post_gemini_request(url: str, body: dict, api_key: str, timeout: int,
                          max_retries: int = _MAX_RETRIES) -> dict:
+    """予備のモデルへの切り替えを含めた入口。中身は _post_to_model。"""
+    m = _MODEL_IN_URL_RE.search(url)
+    model = urllib.parse.unquote(m.group(1)) if m else ""
+    fallback = (FALLBACK_MODEL or "").strip()
+    if (not fallback or not model or fallback == model
+            or model.endswith("-tts") or fallback.endswith("-tts")):
+        return _post_to_model(url, body, api_key, timeout, max_retries)
+    try:
+        # PC版はもともと時間切れをやり直さない(すぐ予備へ回る)。
+        return _post_to_model(url, body, api_key, timeout, max_retries)
+    except GeminiClientError as e:
+        if not getattr(e, "can_switch_model", False):
+            raise
+        if ON_MODEL_FALLBACK:
+            try:
+                ON_MODEL_FALLBACK(model, fallback, getattr(e, "switch_reason", ""))
+            except Exception:  # noqa: BLE001  知らせの失敗で生成を止めない
+                pass
+        fb_url = url.replace(f"/models/{m.group(1)}:", f"/models/{urllib.parse.quote(fallback)}:", 1)
+        try:
+            return _post_to_model(fb_url, body, api_key, timeout, max_retries)
+        except GeminiClientError as e2:
+            raise GeminiClientError(
+                f"選んだモデル({model})が使えなかったため予備のモデル({fallback})でも"
+                f"試しましたが、失敗しました。\n・{model}: {e}\n・{fallback}: {e2}"
+            ) from e2
+
+
+def _post_to_model(url: str, body: dict, api_key: str, timeout: int,
+                   max_retries: int = _MAX_RETRIES) -> dict:
     """Gemini APIへのPOSTリクエストを行い、レスポンスのJSONをdictで返す共通処理。
     429(レート制限/無料枠上限)が返った場合は、Google側が示すretryDelay
     (無ければ既定値)だけ待って最大_MAX_RETRIES回リトライする。ただし
@@ -187,11 +246,12 @@ def _post_gemini_request(url: str, body: dict, api_key: str, timeout: int,
                         f"クレジットを追加してください。\n\n詳細: {detail}"
                     ) from e
                 if _is_daily_quota_error(detail):
-                    raise GeminiClientError(
+                    raise _switchable(
                         "Gemini APIの1日あたりのリクエスト数上限に達しました。"
                         "時間を置いてもすぐには回復しないため、リトライは行わず"
                         "打ち切りました。翌日まで待つか、⚙設定でモデルを変更する、"
-                        f"または有料プランへの切り替えをご検討ください。\n詳細: {detail}"
+                        f"または有料プランへの切り替えをご検討ください。\n詳細: {detail}",
+                        "daily_quota",
                     ) from e
                 if attempt < max_retries - 1:
                     delay = _extract_retry_delay_seconds(detail) or _DEFAULT_RETRY_DELAY_SECONDS
@@ -210,13 +270,22 @@ def _post_gemini_request(url: str, body: dict, api_key: str, timeout: int,
                 if attempt < max_retries - 1:
                     time.sleep(2.0 * (attempt + 1))
                     continue
-                raise GeminiClientError(
+                raise _switchable(
                     "Gemini APIが一時的に混雑しています(モデルの需要が高い状態)。"
-                    f"しばらく時間をおいてから再試行してください。\n詳細: {detail}"
+                    "しばらく時間をおくか、⚙設定で別のモデルを選んでください。"
+                    f"\n詳細: {detail}",
+                    "overloaded",
                 ) from e
             raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {detail}") from e
         except Exception as e:  # noqa: BLE001
             last_detail = str(e)
+            if _is_timeout(e):
+                # 2026-11-13: 応答が無いのはモデルの混雑のことが多い。予備へ回せるよう印を付ける。
+                raise _switchable(
+                    f"Gemini APIが応答しませんでした(モデルが混み合っている可能性があります)。"
+                    f"⚙設定で別のモデルを選ぶか、時間をおいてもう一度お試しください。\n詳細: {e}",
+                    "timeout",
+                ) from e
             raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {e}") from e
 
     raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {last_detail}")
