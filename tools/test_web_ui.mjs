@@ -535,6 +535,17 @@ if ($('oauth-worker-url').value.startsWith('https://')) {
   fail(`init()が途中で止まっている可能性がある(oauth-worker-url: ${JSON.stringify($('oauth-worker-url').value)})`);
 }
 
+{
+  // 日本語の文の途中で改行すると、ブラウザはそこを空白として表示する
+  // (2026-11-13、公開した画面で「このモデルに␣切り替えて」と見えて気づいた。
+  //  その時点で index.html 全体に81か所あった)。コメントの中は表示されないので除く。
+  const html = readFileSync(join(DOCS, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const cjk = '[\\u3000-\\u30ff\\u4e00-\\u9fff\\uff00-\\uffef]';
+  const breaks = html.match(new RegExp(`${cjk}\\r?\\n[ \\t]+${cjk}`, 'g')) || [];
+  if (breaks.length === 0) ok('index.html の日本語の文の途中に改行が無い(余計な空白が出ない)');
+  else fail(`index.html の日本語の文の途中に改行が ${breaks.length} か所ある(例: ${JSON.stringify(breaks[0])})`);
+}
+
 if ($('settings').hidden === true && $('main-content').hidden === false) {
   ok('起動直後は設定が隠れ、通常画面(タブ)が表示されている');
 } else {
