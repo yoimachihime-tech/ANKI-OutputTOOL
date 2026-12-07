@@ -1,5 +1,19 @@
 /
 
+> 共通の決まり(Z01_common-setting の AGENTS.md・RULES.md)に従う。原本は読むだけ。
+> このプロジェクトだけの決まり: 下の本文(特に「変更時の注意」・`docs/` を変えたら `cd tools && npm test`・
+> 実データの JSON は試験で一時ファイルへ差し替える・Anki コレクションの移行は下見 → `--apply`)。
+
+## エフォートの対応表(決まりの元 = 共通の RULES.md の C21・写さない)
+
+| このプロジェクトの仕事 | エフォート | モデル |
+| --- | --- | --- |
+| Anki コレクションを書き換える移行スクリプト(`tools/migrate_*.py`・`repair_sync_usn.py`・`backfill_*.py`)の置く前の別の目 / 同期(`_AppSync`・tombstone)や guid の変更の別の目 | xhigh | 会話と同じ |
+| 2 回直しても直らない不具合の元を辿る調べ(例: テスト再生が鳴らない件) | xhigh | 会話と同じ |
+| 設計・元を辿る調べ・置く前の別の目(Web 版 `docs/`・Worker・ローカルの TTS ツール)・完了の点検(completion-review)・APIキーや認証(`/appconfig`・OAuth)の確かめ | high | 会話と同じ |
+| 実データを読んで数えるだけの調べ(apkg・コレクションのノート数/カード数/保留の数)・CLAUDE.md や記録への書き込み・決まった形の台本 | low | haiku でよい |
+| 上のどれでもない仕事(ふつうの実装・試験を回す等) | 指定しない | 会話と同じ |
+
 # CLAUDE.md — anki_tts_tool
 
 このファイルは、このフォルダ(`anki_tts_tool`)でClaude Codeが作業する際の
