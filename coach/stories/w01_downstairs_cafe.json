@@ -1,0 +1,112 @@
+{
+  "week": "2026-W50",
+  "shelf": "① 日常の会話劇",
+  "series": "Downstairs Café",
+  "voices": {"Mia": "en-US-Chirp3-HD-Kore", "Ken": "en-US-Chirp3-HD-Iapetus", "narrator": "en-US-Chirp3-HD-Iapetus"},
+  "episodes": [
+    {
+      "ep": 1,
+      "title": "Downstairs Café 第1話 新しいお隣さん",
+      "target_words": [
+        ["tempt", "(人を)誘う・その気にさせる", "the rolls would tempt you"],
+        ["compliment", "ほめ言葉", "That's the best compliment a baker can get."],
+        ["insist", "(どうしても)と言い張る", "No, I insist."]
+      ],
+      "listen": [
+        ["Mia", "Hi! You must be the new neighbor. I'm Mia. I run the café downstairs."],
+        ["Ken", "Nice to meet you. I'm Ken. I moved in on Sunday."],
+        ["Mia", "Welcome! Here, try this cinnamon roll. It's on the house."],
+        ["Ken", "Oh, I shouldn't. I'm trying to eat less sugar."],
+        ["Mia", "Just one bite. I won't tell anyone."],
+        ["Ken", "Okay, okay. You really know how to tempt people. Wow, this is amazing."],
+        ["Mia", "Thank you! That's the best compliment a baker can get."],
+        ["Ken", "Then please let me pay for it."],
+        ["Mia", "No, I insist. Your first one is always free."],
+        ["Ken", "All right. But I'll come back tomorrow and buy two."]
+      ],
+      "listen_ja": "ミア:こんにちは! 新しいお隣さんですね。ミアです。下でカフェをやっています。<br>ケン:はじめまして。ケンです。日曜に越してきました。<br>ミア:ようこそ! これ、シナモンロールをどうぞ。お店のおごりです。<br>ケン:いや、やめておきます。砂糖を減らそうとしていて。<br>ミア:ひと口だけ。だれにも言いませんから。<br>ケン:わかりました。人をその気にさせるのが上手ですね。わあ、これはすごい。<br>ミア:ありがとう! パン屋にとって最高のほめ言葉です。<br>ケン:じゃあ、払わせてください。<br>ミア:いいえ、どうしても。最初の 1 つはいつも無料なんです。<br>ケン:わかりました。でも明日また来て、2 つ買います。",
+      "read": "That night, Ken could not stop thinking about the cinnamon roll. He had told himself many times that he would eat less sugar this year. But the smell from the café came up through his window every morning, and it was hard to ignore.<br><br>The next day, he walked downstairs at seven. The café was small, with only six tables and a big window facing the street. An old man was reading a newspaper in the corner, and two students were sharing a slice of cake.<br><br>Mia waved at him from behind the counter. \"You came back!\" she said. \"I knew the rolls would tempt you.\"<br><br>Ken laughed and ordered two rolls and a black coffee. When he tried to pay, he found only a few coins in his pocket. \"I'm fifty yen short,\" he said, embarrassed.<br><br>\"Don't worry,\" Mia said. \"Pay me next time.\" Ken wanted to insist, but the line behind him was getting longer. He thanked her and sat down by the window.<br><br>As he ate, he noticed a small sign on the wall: Help wanted. Weekends only.",
+      "read_ja": "その夜、ケンはシナモンロールのことが頭から離れなかった。今年は砂糖を減らすと何度も自分に言い聞かせてきた。でも毎朝カフェの香りが窓から上がってきて、気にしないでいるのは難しかった。<br><br>次の日、彼は 7 時に下へ降りた。カフェは小さく、テーブルは 6 つだけで、通りに面した大きな窓があった。隅では年配の男性が新聞を読み、2 人の学生がケーキを 1 切れ分け合っていた。<br><br>ミアがカウンターの向こうから手を振った。「また来たのね! ロールにつられると思った」<br><br>ケンは笑って、ロールを 2 つとブラックコーヒーを頼んだ。払おうとすると、ポケットには小銭が少ししかなかった。「50 円足りません」と彼は恥ずかしそうに言った。<br><br>「気にしないで。次の時に払って」とミアは言った。ケンは払うと言い張りたかったが、後ろの列が長くなっていた。彼はお礼を言って窓ぎわに座った。<br><br>食べていると、壁の小さな貼り紙に気づいた。「手伝い募集。週末のみ」",
+      "retell_keywords": ["new neighbor", "cinnamon roll", "less sugar", "fifty yen short", "Help wanted"],
+      "retell_model": "Ken moved into a new apartment. His new neighbor Mia runs a café downstairs, and she gave him a free cinnamon roll. He was trying to eat less sugar, but he loved it. The next morning he went back, but he was fifty yen short, so Mia told him to pay next time. Then he noticed a sign on the wall. The café needed help on weekends."
+    },
+    {
+      "ep": 2,
+      "title": "Downstairs Café 第2話 土曜日の初仕事",
+      "target_words": [
+        ["distract", "(注意を)そらす・気を散らす", "Customers can distract you easily."],
+        ["overcome", "乗り越える・克服する", "I can overcome that with practice."],
+        ["compromise", "歩み寄る・妥協する(こと)", "Then let's compromise."]
+      ],
+      "listen": [
+        ["Ken", "Mia, I saw the sign on the wall. Are you still looking for help?"],
+        ["Mia", "I am! Have you ever worked in a café?"],
+        ["Ken", "Never. But I learn fast."],
+        ["Mia", "Hmm. Weekends are really busy. Customers can distract you easily."],
+        ["Ken", "I know I'll make mistakes at first. But I can overcome that with practice."],
+        ["Mia", "I like your attitude. Can you work on Saturday and Sunday?"],
+        ["Ken", "Sundays are hard. I usually visit my mother."],
+        ["Mia", "Then let's compromise. Saturdays all day, and Sunday mornings only."],
+        ["Ken", "Deal. When do I start?"],
+        ["Mia", "This Saturday. Seven o'clock sharp."]
+      ],
+      "listen_ja": "ケン:ミア、壁の貼り紙を見ました。まだ手伝いを探していますか?<br>ミア:探してる! カフェで働いたことはある?<br>ケン:一度も。でも覚えるのは速いです。<br>ミア:うーん。週末はすごく忙しいの。お客さんにすぐ気を取られちゃう。<br>ケン:最初はミスすると思います。でも練習で乗り越えられます。<br>ミア:その姿勢、いいわね。土曜と日曜に働ける?<br>ケン:日曜は難しいです。たいてい母に会いに行くので。<br>ミア:じゃあ歩み寄りましょう。土曜は 1 日、日曜は午前だけ。<br>ケン:決まり。いつからですか?<br>ミア:今度の土曜。7 時ぴったりに。",
+      "read": "On Saturday, the café was full by eight. Ken wore a brown apron and tried to remember everything Mia had shown him. Coffee first, then the milk, then the lid.<br><br>At first it went well. Then a baby started crying at the next table, and the phone rang at the same time. Ken looked up, and the milk ran over the top of the cup. While he was cleaning it, he gave a latte to a man who had ordered tea.<br><br>\"Don't let the noise distract you,\" Mia said quietly. \"One cup at a time.\"<br><br>The old man with the newspaper was back in his corner. Mia said his name was Mr. Sato and that he came every day. When Ken brought him the wrong cake, Mr. Sato only smiled. \"This one looks better anyway,\" he said.<br><br>By the afternoon, Ken was slower but careful, and the mistakes stopped. He had overcome his nerves. At closing time, he found a small black notebook on Mr. Sato's table. On the cover, someone had written one word: Tuesday.",
+      "read_ja": "土曜日、カフェは 8 時には満席だった。ケンは茶色のエプロンをつけ、ミアに教わったことを全部思い出そうとした。コーヒーが先、次にミルク、それからふた。<br><br>最初はうまくいった。そのとき隣のテーブルで赤ちゃんが泣き出し、同時に電話が鳴った。ケンが顔を上げると、ミルクがカップからあふれた。それを拭いている間に、紅茶を頼んだ男性にラテを渡してしまった。<br><br>「音に気を取られないで。1 杯ずつね」とミアが小声で言った。<br><br>新聞の老人がまた隅にいた。ミアによると佐藤さんといって、毎日来るのだという。ケンが違うケーキを持っていっても、佐藤さんはほほえむだけだった。「どうせこっちの方がおいしそうだ」<br><br>午後には、ケンはゆっくりだが丁寧になり、ミスは止まった。緊張を乗り越えたのだ。閉店のとき、佐藤さんのテーブルに小さな黒い手帳があった。表紙には一語だけ書かれていた。「火曜日」",
+      "retell_keywords": ["first day", "a crying baby", "the wrong cake", "Mr. Sato", "a black notebook"],
+      "retell_model": "On Saturday, Ken started working at Mia's café. It was very busy, and he made mistakes when a baby started crying and the phone rang. He even gave the wrong cake to Mr. Sato, an old man who comes every day, but Mr. Sato only smiled. By the afternoon, Ken was careful and the mistakes stopped. At closing time, he found a small black notebook on Mr. Sato's table."
+    },
+    {
+      "ep": 3,
+      "title": "Downstairs Café 第3話 黒い手帳",
+      "target_words": [
+        ["interpret", "解釈する・(意味を)読み取る", "How do you interpret it?"],
+        ["infer", "推測する・(〜から)結論を引き出す", "What can we infer from that?"],
+        ["assume", "(確かめずに)思い込む・仮定する", "Let's not assume anything."]
+      ],
+      "listen": [
+        ["Ken", "Mia, Mr. Sato left this notebook. There's only one word on the cover. Tuesday."],
+        ["Mia", "Strange. He never comes on Tuesdays. The café is closed."],
+        ["Ken", "Look inside. Every page has a date and one sentence about this café."],
+        ["Mia", "Read one."],
+        ["Ken", "The girl with the red scarf finally laughed today."],
+        ["Mia", "How do you interpret that?"],
+        ["Ken", "He watches people. Maybe he's writing a story."],
+        ["Mia", "The last page is about you. The new boy is careful. That is rare."],
+        ["Ken", "So what can we infer from that? That he likes me?"],
+        ["Mia", "Let's not assume anything. We'll ask him on Monday."]
+      ],
+      "listen_ja": "ケン:ミア、佐藤さんがこの手帳を忘れていきました。表紙に一語だけ。「火曜日」<br>ミア:変ね。火曜は来ないのに。店は休みよ。<br>ケン:中を見てください。どのページにも日付と、このカフェについての文が 1 つ。<br>ミア:1 つ読んで。<br>ケン:「赤いマフラーの女の子が、今日やっと笑った」<br>ミア:それ、どう読み取る?<br>ケン:人を観察してるんだ。物語を書いてるのかも。<br>ミア:最後のページはあなたのことよ。「新しい青年は丁寧だ。めずらしい」<br>ケン:じゃあ、そこから何がわかります? 僕を気に入ってるってこと?<br>ミア:何も決めつけないでおきましょう。月曜に本人に聞くの。",
+      "read": "Ken kept the notebook in his bag on Sunday morning. He did not open it again. It felt wrong to read someone's private notes, even if they were kind.<br><br>But he could not stop thinking about the word on the cover. Why Tuesday? The café was closed on Tuesdays, and Mr. Sato came every other day of the week, always at the same table, always with the same newspaper.<br><br>On the train to his mother's house, Ken tried to imagine Mr. Sato's life. He wore an old but clean jacket. He paid in exact coins. He read slowly, and sometimes he stopped and looked out of the window for a long time, as if he were listening to something far away.<br><br>Ken's mother listened to the whole story while she cut an apple. \"You're making a lot of guesses,\" she said. \"Maybe he just likes Tuesdays.\"<br><br>\"Maybe,\" Ken said. But on the way home he passed the café and saw a light in the window. It was Sunday night, and someone was inside.",
+      "read_ja": "日曜の朝、ケンは手帳をかばんに入れたままにした。もう開かなかった。たとえ優しい内容でも、人の私的なメモを読むのは気が引けた。<br><br>でも表紙の言葉が頭から離れなかった。なぜ火曜日なのか。カフェは火曜が休みで、佐藤さんはそれ以外の毎日、いつも同じテーブルで、いつも同じ新聞を持って来ていた。<br><br>母の家へ向かう電車で、ケンは佐藤さんの暮らしを想像してみた。古いが清潔な上着。代金はいつもぴったりの小銭。ゆっくり読み、ときどき手を止めて、遠くの何かに耳を澄ますように長いこと窓の外を見ていた。<br><br>母はりんごをむきながら、話を全部聞いてくれた。「ずいぶん推測ばかりね。単に火曜日が好きなのかもよ」<br><br>「かもね」とケンは言った。でも帰り道にカフェの前を通ると、窓に明かりが見えた。日曜の夜なのに、中にだれかいた。",
+      "retell_keywords": ["the notebook", "one sentence", "the last page", "his mother", "a light"],
+      "retell_model": "Mr. Sato left a notebook with the word Tuesday on the cover. Inside, every page had a date and one sentence about people in the café. The last page said the new boy was careful. Ken and Mia thought he might be writing a story, but they decided not to assume anything. Ken told his mother about it. On his way home on Sunday night, he saw a light inside the closed café."
+    },
+    {
+      "ep": 4,
+      "title": "Downstairs Café 第4話 火曜日の秘密",
+      "target_words": [
+        ["compensate", "埋め合わせる・償う", "Let me compensate you for your trouble."],
+        ["engage", "(人を)引きつける・関わらせる", "Stories engage people."],
+        ["elaborate", "詳しく述べる", "Could you elaborate a little?"]
+      ],
+      "listen": [
+        ["Mia", "Good morning, Mr. Sato. Ken found your notebook."],
+        ["Ken", "Here it is. I'm sorry, we read one or two pages."],
+        ["Mia", "I was the light you saw on Sunday night, by the way. I was baking."],
+        ["Ken", "Mr. Sato says he's not angry. He wants to compensate us for our trouble with an idea."],
+        ["Mia", "An idea? Could you elaborate a little?"],
+        ["Ken", "He used to be a writer. He wants to read short stories here on Tuesday evenings."],
+        ["Mia", "On Tuesdays? When the café is closed?"],
+        ["Ken", "That's the point. Quiet, with tea and cake. He says stories engage people."],
+        ["Mia", "I love it. Ken, can you help?"],
+        ["Ken", "Of course. I'll make the tea. Carefully."]
+      ],
+      "listen_ja": "ミア:おはようございます、佐藤さん。ケンが手帳を見つけたんです。<br>ケン:これです。すみません、1、2 ページ読んでしまいました。<br>ミア:ところで、日曜の夜に見た明かりは私。パンを焼いてたの。<br>ケン:佐藤さんは怒っていないそうです。迷惑のおわびに、ある案で埋め合わせたいって。<br>ミア:案? もう少し詳しく話してもらえる?<br>ケン:昔は作家だったそうです。火曜の夕方に、ここで短い物語を読みたいって。<br>ミア:火曜? 店が休みの日に?<br>ケン:そこがいいんです。静かで、お茶とケーキがあって。物語は人を引きつけるって。<br>ミア:すてき。ケン、手伝える?<br>ケン:もちろん。お茶をいれます。丁寧に。",
+      "read": "The first Tuesday reading was small. Mia put eight chairs in a circle and turned off the big lights. Ken made a pot of tea and cut the cake into thin slices so there would be enough for everyone.<br><br>Six people came. The two students were there, and so was the girl with the red scarf. Mr. Sato sat by the window with his notebook open on his knees.<br><br>He read three short stories, each one about a stranger he had watched in the café. He never used their names, but the people in the room began to smile when they recognized a small detail, a laugh or a scarf or a cup held in both hands.<br><br>When he finished, nobody wanted to leave. The students asked how he chose what to write. \"I only write one sentence a day,\" he said. \"The rest of the time, I listen.\"<br><br>After everyone had gone, Mia counted the empty cups. \"Next Tuesday,\" she said, \"we need more chairs.\" Ken was already writing it down.",
+      "read_ja": "最初の火曜の朗読会は小さかった。ミアは椅子を 8 脚、輪に並べ、大きな明かりを消した。ケンはお茶をポットでいれ、全員に行き渡るようケーキを薄く切った。<br><br>6 人が来た。あの 2 人の学生も、赤いマフラーの女の子もいた。佐藤さんは窓ぎわに座り、手帳をひざの上に開いていた。<br><br>彼は短い物語を 3 つ読んだ。どれも、このカフェで見かけた知らない人の話だった。名前は一度も出さなかったが、部屋の人たちは小さな特徴、笑い声やマフラーや両手で持ったカップに気づくと、ほほえみ始めた。<br><br>読み終えても、だれも帰りたがらなかった。学生たちが、何を書くかどう選ぶのかと尋ねた。「1 日に 1 文しか書かないんです。あとの時間は、聞いているんですよ」<br><br>みんなが帰った後、ミアは空のカップを数えた。「次の火曜は、椅子がもっと要るわね」ケンはもうそれを書き留めていた。",
+      "retell_keywords": ["Tuesday evenings", "a writer", "three stories", "one sentence a day", "more chairs"],
+      "retell_model": "Ken gave the notebook back to Mr. Sato. Mr. Sato used to be a writer, and he wanted to read short stories at the café on Tuesday evenings, when it is closed. At the first reading, six people came. He read three stories about strangers he had watched in the café. He said he writes only one sentence a day and listens the rest of the time. Mia decided they would need more chairs next Tuesday."
+    }
+  ]
+}
