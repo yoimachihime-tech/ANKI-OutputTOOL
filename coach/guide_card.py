@@ -34,6 +34,11 @@ def wanted(cfg: dict) -> list:
     url = cfg.get("guide_url") or ""
     if not url.startswith("https://"):
         raise common.CoachStop("config.json に guide_url(https の使い方のページ)が無い")
+    # iPhone では claude.ai のリンクが Claude のアプリで開く(2026-12-08 のユーザーの頼み = Chrome で開きたい)。
+    # Chrome の iPhone 版は https:// を googlechromes:// に替えたリンクを Chrome で開く。開くアプリは config の guide_browser で選ぶ
+    prefix = {"chrome": "googlechromes://"}.get(cfg.get("guide_browser") or "")
+    if prefix:
+        url = prefix + url[len("https://"):]
     return [html.escape(TITLE), html.escape(TODO), html.escape(url, quote=True), html.escape(LINK_TEXT), html.escape(PRESS)]
 
 
