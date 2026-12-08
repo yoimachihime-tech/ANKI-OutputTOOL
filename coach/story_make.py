@@ -34,8 +34,10 @@ SAVE_DIR = os.path.join(common.DATA_DIR, "stories")
 OUTPUT_DIR = os.path.join(REPO, "output")
 PROMPT_PATH = os.path.join(HERE, "prompts", "story_week.txt")
 STATE_PATH = os.path.join(common.DATA_DIR, "story_state.json")
-DECISIONS_PATH = publish.DECISIONS_PATH
+# 物語の判断は持ち主の別のファイル(Claude の decisions.json と書く時に重ならない。publish.all_decisions が合わせて読む)
+DECISIONS_PATH = os.path.join(os.path.dirname(publish.DECISIONS_PATH), "decisions_story.json")
 ANSWERS_PATH = publish.ANSWERS_PATH
+NOTICE_CLOSE_DAYS = 14  # 「わかりました」だけの知らせは、答えが無ければ 14 日で一覧から外す(量の自動の閉じるまでの日と同じ)
 WEEKDAYS = "月火水木金土日"
 JA_RE = re.compile(r"[぀-ヿ㐀-鿿]")
 # 予備のモデルへ切り替えた時に AI の回数を 1 回足す所(generate の間だけ置く)。gemini_client の中の同じモデルへの
@@ -49,7 +51,7 @@ def redirect(work: str) -> None:
     SAVE_DIR = os.path.join(work, "stories")
     OUTPUT_DIR = os.path.join(work, "output")
     STATE_PATH = os.path.join(work, "story_state.json")
-    DECISIONS_PATH = os.path.join(work, "decisions.json")
+    DECISIONS_PATH = os.path.join(work, "decisions_story.json")
     ANSWERS_PATH = os.path.join(work, "answers.json")
     bs.CACHE_DIR = os.path.join(work, "tts_cache")
 
@@ -144,7 +146,8 @@ def _now() -> str:
 
 def notify(week: str, key: str, question: str, detail: str) -> bool:
     return add_decision({"id": f"story-{week}-{key}", "asked_at": _now(), "question": question,
-                         "detail": detail, "choices": ["わかりました"], "allow_note": True})
+                         "detail": detail, "choices": ["わかりました"], "allow_note": True,
+                         "closes_after_days": NOTICE_CLOSE_DAYS})
 
 
 # ---- 続きの元(シリーズ・登場人物・前の話)----
@@ -573,7 +576,7 @@ def decision_for(week: str, data: dict, ws: dict, rules: dict) -> dict:
     return {"id": f"story-{week}-v{ws['version']}", "asked_at": _now(),
             "question": f"{week} の物語「{data['series']}」({len(data['episodes'])} 話)を入れますか",
             "detail": f"{when}。題:{titles}。狙いの語:{words}。第 1 話の最初の 3 行:{head}",
-            "choices": list(ch), "allow_note": True}
+            "choices": list(ch), "allow_note": True, "pc": True}  # pc = 答えは story_put が使う(publish の印)
 
 
 def run_make(today: dt.date, *, apply: bool, col=None, col_path: str = None, call=None, rules: dict = None) -> int:

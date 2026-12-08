@@ -19,6 +19,10 @@ import common  # noqa: E402
 TABLE_PATH = os.path.join(HERE, "deck_limits.json")
 LEDGER_NAME = "deck_knobs.json"
 AUTO_NAME = "decisions_auto.json"
+# 判断の一覧のファイル(持ち主ごとに 1 つ = 書く時に重ならない。読む所 all_decisions・publish が合わせる。2026-12-08 の完了の点検)
+# decisions.json = Claude(会話)・auto = 量の自動(この台本)・story = 物語(story_make)・report = 週の報告(report)
+DECISION_FILES = {"decisions": "decisions.json", "auto": AUTO_NAME, "story": "decisions_story.json",
+                  "report": "decisions_report.json"}
 UNDO_PREFIX = "undo-"
 # 帳面の判断の状態のうち、答えが無いまま閉じた物(Web に出さない)
 CLOSED_UNANSWERED = ("閉じた(答え無し)", "そのまま(答え無し)")
@@ -75,8 +79,9 @@ def knob_by_name(spec: dict, name: str):
 # ---- 帳面と判断のファイル ----
 
 def paths(data_dir: str) -> dict:
-    return {"ledger": os.path.join(data_dir, LEDGER_NAME), "auto": os.path.join(data_dir, AUTO_NAME),
-            "decisions": os.path.join(data_dir, "decisions.json"), "answers": os.path.join(data_dir, "answers.json")}
+    out = {k: os.path.join(data_dir, n) for k, n in DECISION_FILES.items()}
+    out.update(ledger=os.path.join(data_dir, LEDGER_NAME), answers=os.path.join(data_dir, "answers.json"))
+    return out
 
 
 def read_json(path: str, default):
@@ -109,7 +114,7 @@ def load_ledger(path: str) -> dict:
 
 def all_decisions(p: dict) -> list:
     out = []
-    for key in ("decisions", "auto"):
+    for key in DECISION_FILES:
         cur = read_json(p[key], [])
         if not isinstance(cur, list):
             raise common.CoachStop(f"{os.path.basename(p[key])} が並びの形でない")

@@ -43,7 +43,6 @@ SETS = {
         ("予定と判断を書く", ["publish.py", "--push"], 10),
     ],
 }
-STEPS = SETS["夜"]  # 前の名前(ほかの台本・記録が見る)
 
 
 def main() -> int:

@@ -165,9 +165,3 @@ def mid_problems(col, guids) -> list:
             name = (col.models.get(mid) or {}).get("name", "")
             p.append(f"弱点のノート {g} の型が {mid}({name})で、{MODEL_ID} ではない")
     return p
-
-
-def front_text(fields: list, n: int) -> str:
-    """面 n の表に見える文字(タグを外す)。関所 K1・K2 が使う。"""
-    raw = fields[FIELDS.index(f"F{n}Front")]
-    return html.unescape(re.sub(r"<[^>]+>", " ", raw))

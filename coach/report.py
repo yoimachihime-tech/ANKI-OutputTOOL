@@ -552,7 +552,8 @@ def board_lines(col, today: dt.date, *, save: bool, data_dir: str = None, decisi
     """予定カードの下の段に足す行(報告の朝・提案の朝だけ)。save = 本物の --apply(ファイルと判断を書く)。
     思わぬ誤りでも board を止めない(1 行で知らせて記録に残す)"""
     data_dir = data_dir or common.DATA_DIR
-    decisions_path = decisions_path or os.path.join(data_dir, "decisions.json")
+    # 週の報告の判断は持ち主の別のファイル(Claude の decisions.json と書く時に重ならない。2026-12-08 の完了の点検)
+    decisions_path = decisions_path or os.path.join(data_dir, "decisions_report.json")
     state_path = state_path or os.path.join(data_dir, "today_pick.json")
     out = []
     try:

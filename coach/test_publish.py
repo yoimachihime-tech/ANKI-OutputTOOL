@@ -192,6 +192,29 @@ def main() -> None:
         for n in ("decisions_auto.json", "deck_knobs.json"):
             os.remove(os.path.join(folder, n))
 
+        # 6c. 完了の点検:物語・週の報告は持ち主の別のファイル・知らせは 14 日で閉じる・物語の判断は PC の印
+        old = (dt.date.today() - dt.timedelta(days=20)).isoformat() + "T21:00:00+09:00"
+        new = dt.date.today().isoformat() + "T21:00:00+09:00"
+        publish.write_json(publish.DECISIONS_PATH, [{"id": "q-claude"}])
+        publish.write_json(os.path.join(folder, "decisions_story.json"), [
+            {"id": "story-W51-v1", "pc": True, "asked_at": old},
+            {"id": "story-W51-old-note", "asked_at": old, "closes_after_days": 14},
+            {"id": "story-W51-new-note", "asked_at": new, "closes_after_days": 14},
+            {"id": "story-W51-answered-note", "asked_at": old, "closes_after_days": 14}])
+        publish.write_json(os.path.join(folder, "decisions_report.json"), [{"id": "report-1"}])
+        publish.write_json(publish.ANSWERS_PATH, [{"id": "story-W51-answered-note", "choice": "わかりました"}])
+        ids = [d["id"] for d in publish.all_decisions()]
+        check("物語・週の報告の別のファイルも合わせて読む",
+              ids == ["q-claude", "story-W51-v1", "story-W51-new-note", "story-W51-answered-note", "report-1"])
+        check("答えの無い古い知らせ(14 日を過ぎた)は出さない・答えた物は残す", "story-W51-old-note" not in ids)
+        check("物語の判断(pc)は PC が使う答えの印", publish.is_pc_answer({"pc": True}, "story-W51-v1")
+              and not publish.is_pc_answer({}, "q-claude"))
+        import story_make
+        check("物語の判断の書き先は別のファイル", os.path.basename(story_make.DECISIONS_PATH) == "decisions_story.json")
+        for n in ("decisions_story.json", "decisions_report.json"):
+            os.remove(os.path.join(folder, n))
+        publish.write_json(publish.ANSWERS_PATH, [])
+
         # 7. push の中身:看板の記録が今日の時だけ today・published_at(見直しの一覧 8)・report・status
         check("PC の持ち物に report と status", "report" in publish.PC_KEYS and "status" in publish.PC_KEYS
               and not set(publish.PC_KEYS) & set(publish.WEB_KEYS))

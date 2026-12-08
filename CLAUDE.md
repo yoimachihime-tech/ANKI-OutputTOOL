@@ -1107,7 +1107,9 @@ claude.aiチャット(`build_grammar_dailyconv_v1_final.py`の`build_deck()`を
   - 旧v1は「ATSU方式 (PDF再現・音読用) / MODEL_ID 1901020103491」で、
     `Num` / `Content` の2フィールドしか無く、Contentに英文・和訳・意味・解説・
     出典をまとめたHTMLが入っていた。**このv1は廃止**(下記「v2への移行」参照)。
-- デッキ: 02.単語・MindTips::習熟用(固定、v1から変更なし)
+- デッキ: 02.単語・MindTips::習熟用(v1から変更なし)→ 2026-12-08 から
+  `02 昼・声に出す::習熟用`(名前の正典は `deck_names.py`。既存のデッキは朝の回の
+  `coach/move_shuujuku.py` が 1 回だけ移し、専用のプリセット「母艦 02 習熟用」を付ける)
 - 正典ファイル: `build_shuujuku_v1.py`(claude.ai側のプロジェクト知識ベースが本体。
   このフォルダにあるのは2026-07-24時点の参照用コピー。
   `build_grammar_dailyconv_v1_final.py`と同じく「正典はclaude.ai側」という
@@ -4417,8 +4419,9 @@ worker/                             Googleログインを長持ちさせるた�
   される。この4問目生成の失敗は3問の生成成功を無効にしない(非ブロッキング、
   `docs/app.js`の`onAiAskGenerate()`を参照)。
 - **`docs/`配下を変更したら必ず`cd tools && npm test`を通すこと**
-  (初回のみ`npm install`。`tools/node_modules/`はGit管理外)。中身は9本
-  (2026-08-06時点で387アサーション)。
+  (初回のみ`npm install`。`tools/node_modules/`はGit管理外)。中身は11本
+  (2026-08-06時点は9本・387アサーション。その後 `test_due_counter.mjs` と
+  予定と判断の画面の `test_coach_ui.mjs` が増えた)。
   **2026-08-05にGitHub Actions(`.github/workflows/test.yml`)を追加した**ので、
   push/PRのたびに自動でも回る(手元での実行が不要になったわけではない。
   失敗に気づくのが早いほうがよいため、手元でも通してからpushすること)。

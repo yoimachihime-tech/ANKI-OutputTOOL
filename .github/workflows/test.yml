@@ -60,6 +60,19 @@ jobs:
         env:
           PYTHONUTF8: '1'
 
+      # コーチ(coach/)のうち anki も本物の AI も要らない試験(2026-12-08 の完了の点検)。
+      # 03 弱点の決まり・関所 K3 の正解の組・夜と朝の組の形・理由の無い後回しを止めるフック。
+      # anki の要る試験(コレクションの写しを使う物)は PC で回す。
+      - name: Coach tests (no anki)
+        run: |
+          python coach/test_weak.py
+          python coach/test_weak_k3.py
+          python coach/test_nightly.py
+          python .claude/hooks/test_no_deferral.py
+        env:
+          PYTHONUTF8: '1'
+          LOCALAPPDATA: ${{ runner.temp }}
+
       # 8本(apkg互換性の検証2本 + UI通し + TTS/Gemini/Sheets/同期/Worker の単体)
       - name: Web tests
         working-directory: tools

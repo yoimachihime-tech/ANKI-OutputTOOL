@@ -210,20 +210,37 @@ def push_values(col, today: dt.date = None) -> dict:
 
 
 def all_decisions() -> list:
-    """判断の一覧:decisions.json(Claude と週の報告が足す)と decisions_auto.json(量の自動 deck_knobs が足す)を合わせる。
-    答えが無いまま閉じた判断(deck_knobs の帳面)は出さない。合わせるのは読む所だけ(ファイルの持ち主は別)"""
+    """判断の一覧:持ち主ごとのファイル(deck_knobs.DECISION_FILES = Claude・量の自動・物語・週の報告)を合わせる。
+    答えが無いまま閉じた判断(deck_knobs の帳面)と、closes_after_days を過ぎて答えの無い知らせは出さない。
+    合わせるのは読む所だけ(ファイルの持ち主は別)"""
     import deck_knobs
     folder = os.path.dirname(DECISIONS_PATH)
     closed = deck_knobs.closed_ids(folder)
+    answered = {a.get("id") for a in read_json(os.path.join(folder, os.path.basename(ANSWERS_PATH)), [])
+                if isinstance(a, dict)}
     out, seen = [], set()
-    lists = [read_json(DECISIONS_PATH, []), read_json(os.path.join(folder, deck_knobs.AUTO_NAME), [])]
+    lists = [read_json(DECISIONS_PATH, [])] + [read_json(os.path.join(folder, n), [])
+                                               for k, n in deck_knobs.DECISION_FILES.items() if k != "decisions"]
     if any(not isinstance(x, list) or any(not isinstance(d, dict) for d in x) for x in lists):
         raise ValueError("判断の一覧の形が崩れている(並びでない・辞書でない行がある)")
-    for d in lists[0] + lists[1]:
-        if d.get("id") not in seen and d.get("id") not in closed:
-            seen.add(d.get("id"))
-            out.append(d)
+    for d in [d for x in lists for d in x]:
+        if d.get("id") in seen or d.get("id") in closed or (expired(d) and d.get("id") not in answered):
+            continue
+        seen.add(d.get("id"))
+        out.append(d)
     return out
+
+
+def expired(decision: dict, today: dt.date = None) -> bool:
+    """closes_after_days(知らせの判断が持つ)を過ぎたか。持たない判断は閉じない"""
+    days = decision.get("closes_after_days")
+    if not isinstance(days, int) or not decision.get("asked_at"):
+        return False
+    try:
+        asked = dt.datetime.fromisoformat(decision["asked_at"]).date()
+    except ValueError:
+        return False
+    return ((today or dt.date.today()) - asked).days > days
 
 
 # つまみ(量の自動)の答えと「戻しますか」の答え = PC(deck_limits.py)が次の朝 4:30 に書く。Claude は手で変えない(S7・見直しの 4)
@@ -232,7 +249,9 @@ PC_ANSWER_PREFIX = "undo-"  # 戻しますか(deck_knobs.UNDO_PREFIX)。閉じ�
 
 
 def is_pc_answer(decision: dict, answer_id) -> bool:
-    return bool(decision.get("knob") or decision.get("undo") or str(answer_id).startswith(PC_ANSWER_PREFIX))
+    """PC の台本がその答えを使うか:量の自動(knob・undo)と、判断に pc が付いた物(物語の入れる/作り直す など)"""
+    return bool(decision.get("knob") or decision.get("undo") or decision.get("pc")
+                or str(answer_id).startswith(PC_ANSWER_PREFIX))
 
 
 def show_answers() -> int:

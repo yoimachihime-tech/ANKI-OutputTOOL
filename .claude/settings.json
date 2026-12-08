@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"C:/Python314/python.exe\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/no_deferral.py\"",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/no_deferral.py\"",
             "timeout": 20
           }
         ]

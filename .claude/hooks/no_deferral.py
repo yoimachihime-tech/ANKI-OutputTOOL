@@ -8,7 +8,7 @@ import re
 import sys
 
 DEFER = re.compile(r"次の回|次回|後日|後回し|あとまわし|後ろ倒し|先送り|後に回|あとに回|一覧へ回|一覧に回|次の機会|いずれ|そのうち")
-REASON = re.compile(r"理由|ため|ので|から|要る|いる時|必要|待つ|待ち|判断|決め|データ|答えの数|重なる|決まり|間に合わない|できない|でき次第")
+REASON = re.compile(r"理由|ため|ので|(?:だ|です|ます|ない|る|た|い)から|要る|いる時|必要|待つ|待ち|判断|決め|データ|答えの数|重なる|決まり|間に合わない|できない|でき次第")
 # 決まりそのものを説明している文・引用は数えない
 SKIP = re.compile(r"理由なく|理由の無い|理由のない|後回しにしない|後回しをしない")
 
@@ -65,6 +65,8 @@ def main() -> int:
         return 0
     if not bad:
         return 0
+    if hasattr(sys.stderr, "reconfigure"):  # PATH の python(PC ごとに版が違う)でも、知らせは UTF-8 で(Windows の既定は cp932)
+        sys.stderr.reconfigure(encoding="utf-8")
     sys.stderr.write(
         "このプロジェクトの決まり(理由の無い後回しをしない):次の文は後へ回していますが、同じ文に理由がありません。\n"
         + "\n".join("- " + b[:120] for b in bad[:5])

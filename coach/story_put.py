@@ -248,7 +248,7 @@ def main(argv=None) -> int:
         return 2
     if args.data_dir:
         sm.STATE_PATH = os.path.join(args.data_dir, "story_state.json")
-        sm.DECISIONS_PATH = os.path.join(args.data_dir, "decisions.json")
+        sm.DECISIONS_PATH = os.path.join(args.data_dir, "decisions_story.json")
         sm.ANSWERS_PATH = os.path.join(args.data_dir, "answers.json")
     today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
     try:
