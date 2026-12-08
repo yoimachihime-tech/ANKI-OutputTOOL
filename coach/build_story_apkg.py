@@ -1,7 +1,7 @@
 """1 週分の物語(coach/stories/*.json)から .apkg を作る。
 
 - 「母艦 物語 v1」(1 話 = 聞く・読む の 2 枚)→ デッキ「01 朝・物語(聞く・読む)」
-- 「母艦 言い直す v1」(1 話 = 1 枚)→ デッキ「02 昼・声に出す」
+- 「母艦 声 v2」(1 話 = 1 枚・シャドーイング)→ デッキ「02 昼・声に出す」(2026-12-08 に「母艦 言い直す v1」から替えた)
 - 聞くの音声は話し手ごとに声を変え、文の間に無音を挟んで 1 つの MP3 にする。
 - 合成した音声は %LOCALAPPDATA%\\AnkiCoach\\tts_cache に取っておき、作り直しで再び払わない。
 
@@ -29,46 +29,85 @@ READ_WORDS = (150, 250)
 GAP_SECONDS = 0.6
 CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "AnkiCoach", "tts_cache")
 
+VOICE_MODEL_ID = 1796700000003  # 「母艦 声 v2」(2026-12-08 のユーザーの決め:02 はシャドーイング)
+
+# 見た目は 2026-12-08 にユーザーが決めた形(デザイン案 B の紺の地+C の吹き出し・音声ボタンは 1 つ)。
+# いつも暗い地にする(B は暗い地で決めた)。音声ボタンは Anki の再生ボタン(.replay-button)を
+# 横長の札の全面に広げ、札のどこを押しても鳴るようにする。
 CSS = """
-.card{font-family:"Hiragino Sans","Noto Sans JP",sans-serif;font-size:19px;line-height:1.7;color:#141a2b;background:#fff;text-align:left;padding:4px 6px}
-.nightMode.card,.night_mode .card{color:#e9ecf5;background:#0f1424}
-.ttl{font-size:14px;font-weight:700;color:#1f3a93;margin-bottom:8px}
-.nightMode .ttl,.night_mode .ttl{color:#8ea8ff}
-.ask{font-size:15px;color:#566080;margin:10px 0}
-.line{margin:2px 0}.who{font-weight:700;color:#e8502a;margin-right:6px}
-.ja{font-size:15px;color:#566080;margin-top:10px}
-.words{margin-top:12px;font-size:15px;border-top:1px solid #d5dbee;padding-top:8px}
-.words b{color:#1f3a93}
-.kw{display:inline-block;margin:4px 6px 4px 0;padding:4px 10px;border-radius:999px;background:#eef2fc;color:#1f3a93;font-weight:700}
-.nightMode .kw,.night_mode .kw{background:#18203a;color:#8ea8ff}
-details{margin-top:8px}
+.card{font-family:-apple-system,"Helvetica Neue","Hiragino Sans","Noto Sans JP",sans-serif;font-size:17px;line-height:1.6;color:#e8eefa;background:#0f1626;text-align:left;padding:10px 4px 24px}
+.nightMode.card,.night_mode .card{color:#e8eefa;background:#0f1626}
+.hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.tag{font-size:12px;font-weight:700;border-radius:12px;padding:3px 10px;color:#0f1626;background:#7cc4ff}
+.tag.t02{background:#ffb454;color:#1a1205}
+.wk{font-size:13px;color:#9fb0cc}
+.series{font-size:14px;font-weight:700;color:#7cc4ff;letter-spacing:.04em}
+.ep{font-size:24px;font-weight:700;line-height:1.35;margin:4px 0 8px}
+.bar{display:flex;gap:6px;align-items:center;font-size:12px;color:#9fb0cc}
+.bar i{display:inline-block;width:36px;height:6px;border-radius:3px;background:#263350}
+.bar i.on{background:#7cc4ff}
+.panel{border-radius:24px;background:#16203a;padding:22px 18px;margin:18px 0;text-align:center}
+.who2{display:flex;gap:12px;justify-content:center;margin-bottom:16px}
+.av{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex-shrink:0;border-radius:15px;font-size:12px;font-weight:700}
+.av.big{width:52px;height:52px;border-radius:26px;font-size:20px}
+.av.m{background:#ffb454;color:#1a1205}.av.k{background:#7cc4ff;color:#0f1626}.av.n{background:#9fb0cc;color:#0f1626}
+.play{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;height:56px;border-radius:28px;background:#7cc4ff;color:#0f1626;font-weight:700;font-size:16px;margin:8px auto 0;max-width:320px}
+.play.t02{background:#ffb454;color:#1a1205}
+.play .replay-button,.play .soundLink{position:absolute;top:0;left:0;right:0;bottom:0;display:block;opacity:0;z-index:2}
+.play .tri{width:0;height:0;border-left:15px solid currentColor;border-top:9px solid transparent;border-bottom:9px solid transparent}
+.hint{font-size:14px;color:#9fb0cc;margin-top:14px;line-height:1.7}
+.lbl{font-size:12px;color:#9fb0cc;margin:16px 0 8px}
+.chips span{display:inline-block;margin:0 6px 6px 0;padding:5px 13px;border-radius:18px;border:1px solid #3d5a8a;font-size:15px}
+.front .wm{display:none}
+.wm div{font-size:14px;line-height:1.7;margin:6px 0}.wm b{color:#ffb454}.wm i{color:#9fb0cc}
+.msgs{display:flex;flex-direction:column;gap:10px}
+.msg{display:flex;gap:8px;align-items:flex-end}
+.msg.r{flex-direction:row-reverse}
+.bb{border-radius:18px 18px 18px 6px;background:#1f2b47;padding:10px 13px;font-size:16px;line-height:1.45;max-width:80%}
+.msg.r .bb{border-radius:18px 18px 6px 18px;background:#173049}
+.bb b{color:#ffb454}.msg.r .bb b{color:#7cc4ff}
+.tr{font-size:12px;color:#9fb0cc;margin-top:4px}
+.read{border-radius:20px;background:#16203a;padding:16px 16px;font-size:17px;line-height:1.75}
+.read b{color:#ffb454}
+details{margin-top:12px;color:#9fb0cc;font-size:14px}
+summary{color:#7cc4ff}
+.notes{border-radius:20px;border:1px solid #263350;padding:16px;margin-top:16px}
+.notes .h{font-size:12px;font-weight:700;color:#7cc4ff;margin-bottom:6px}
+.notes div{font-size:14px;line-height:1.7;margin:6px 0}.notes b{color:#ffb454}
+hr{border:none;border-top:1px solid #263350;margin:16px 0}
 """
 
 STORY_TEMPLATES = [
     {
         "name": "1. 聞く",
-        "qfmt": '<div class="ttl">{{Title}}・聞く</div>{{ListenAudio}}'
-                '<div class="ask">文字を見ずに聞いて、だれが・何を・なぜ、を思い浮かべる。分からなければもう一度聞く。</div>',
-        "afmt": '<div class="ttl">{{Title}}・聞く</div>{{Listen}}'
-                '<details><summary>日本語</summary><div class="ja">{{ListenJA}}</div></details>'
-                '<div class="words">{{Words}}</div>',
+        "qfmt": '<div class="front"><div class="hd"><span class="tag">01 聞く</span></div>{{Title}}'
+                '<div class="panel">{{ListenAudio}}'
+                '<div class="hint">文字を見ずに 2 回聞く。だれが・何を・なぜ、を思い浮かべたら裏へ。</div></div>'
+                '<div class="lbl">今日の語</div>{{Words}}</div>',
+        "afmt": '<div class="hd"><span class="tag">01 聞く · 答え合わせ</span><span class="wk">会話の全文</span></div>'
+                '{{Listen}}<div class="lbl">今日の語</div>{{Words}}',
     },
     {
         "name": "2. 読む",
-        "qfmt": '<div class="ttl">{{Title}}・読む</div>{{Read}}'
-                '<div class="ask">続きを読む。意味の取れない文があれば「難しい」。</div>',
-        "afmt": '{{FrontSide}}<hr><details><summary>日本語</summary><div class="ja">{{ReadJA}}</div></details>'
-                '<div class="words">{{Words}}</div>',
+        "qfmt": '<div class="front"><div class="hd"><span class="tag">01 読む</span></div>{{Title}}'
+                '<div class="read">{{Read}}</div>'
+                '<div class="hint">続きを読む。意味の取れない文があれば「難しい」。</div></div>',
+        "afmt": '{{FrontSide}}<details><summary>日本語</summary><div>{{ReadJA}}</div></details>'
+                '<div class="lbl">今日の語</div>{{Words}}',
     },
 ]
-RETELL_TEMPLATES = [
+VOICE_TEMPLATES = [
     {
-        "name": "1. 言い直す",
-        "qfmt": '<div class="ttl">{{Title}}・言い直す</div>'
-                '<div class="ask">この 5 つを使って、話の流れを英語で 1 分で言う(声に出す)。</div>{{Keywords}}',
-        "afmt": '{{FrontSide}}<hr><div class="ask">見本(音声に重ねて言う)</div>{{ModelAudio}}<div>{{Model}}</div>',
+        "name": "1. 声に出す",
+        "qfmt": '<div class="hd"><span class="tag t02">02 声に出す</span><span class="wk">{{Count}}</span></div>{{Title}}'
+                '<div style="margin-top:16px">{{Lines}}</div>'
+                '<div class="play t02"><span class="tri"></span>声に重ねて言う{{Audio}}</div>'
+                '<div class="hint">見本に重ねて、最後まで言えたら「正解」。</div>',
+        "afmt": '{{FrontSide}}<div class="notes"><div class="h">構文のメモ</div>{{Notes}}</div>',
     },
 ]
+# 「母艦 言い直す v1」(RETELL_MODEL_ID)は、もう作らない。コレクションに残っている型は消さない
+# (型を消すと全同期になる)。v1 のノートは、ユーザーの OK の後に消す。
 
 
 def words_in(text: str) -> int:
@@ -122,6 +161,44 @@ def to_mp3(wavs: list, cfg: dict) -> bytes:
     return tts_core.wav_bytes_to_mp3(combined, int(cfg.get("mp3_bitrate", 96)))
 
 
+def _who_class(who: str, first: str) -> tuple:
+    """話し手の印(頭文字・色)と、吹き出しの向き。最初に話す人を左、ほかを右に置く。"""
+    if who.lower() == "narrator":
+        return "N", "n", False
+    return who[:1].upper(), ("m" if who == first else "k"), who != first
+
+
+def _highlight(line_html: str, words: list) -> str:
+    for w in sorted(words, key=len, reverse=True):
+        line_html = re.sub(r"(?i)\b(" + re.escape(html.escape(w)) + r")", r"<b>\1</b>", line_html, count=1)
+    return line_html
+
+
+def bubbles(lines: list, ja_lines: list, first: str, hl_words: list) -> str:
+    out = []
+    for i, (who, line) in enumerate(lines):
+        mark, cls, right = _who_class(who, first)
+        ja = f'<div class="tr">{html.escape(ja_lines[i])}</div>' if i < len(ja_lines) and ja_lines[i] else ""
+        out.append(f'<div class="msg{" r" if right else ""}"><span class="av {cls}">{mark}</span>'
+                   f'<div class="bb">{_highlight(html.escape(line), hl_words)}{ja}</div></div>')
+    return '<div class="msgs">' + "".join(out) + "</div>"
+
+
+def split_ja(listen_ja: str) -> list:
+    """「ミア:…<br>ケン:…」を行ごとに分け、頭の話し手の名前を外す。"""
+    rows = [r.strip() for r in re.split(r"<br\s*/?>", listen_ja)]
+    return [re.sub(r"^[^:：]{1,6}[:：]\s*", "", r) for r in rows]
+
+
+def title_html(data: dict, ep: dict) -> str:
+    n, total = ep["ep"], len(data["episodes"])
+    name = ep["title"].replace(data["series"], "").strip()
+    bar = "".join(f'<i class="on"></i>' if i < n else "<i></i>" for i in range(total))
+    return (f'<div class="series">{html.escape(data["series"].upper())}</div>'
+            f'<div class="ep">{html.escape(name)}</div>'
+            f'<div class="bar">{bar}<span>&nbsp;今週 {n} / {total} 話</span></div>')
+
+
 def build(data: dict, out_path: str) -> None:
     import genanki
     import tts_core
@@ -130,51 +207,63 @@ def build(data: dict, out_path: str) -> None:
         raise SystemExit("lameenc が無いので MP3 を作れません")
     cfg = tts_core.load_config()
     voices = data["voices"]
+    # 欄の名前と並びは v1 のまま(変えると取り込みで別の型ができ、全同期の元にもなる)。
     story_model = genanki.Model(
         STORY_MODEL_ID, "母艦 物語 v1",
         fields=[{"name": n} for n in ("Title", "Listen", "ListenJA", "ListenAudio", "Read", "ReadJA", "Words")],
         templates=STORY_TEMPLATES, css=CSS)
-    retell_model = genanki.Model(
-        RETELL_MODEL_ID, "母艦 言い直す v1",
-        fields=[{"name": n} for n in ("Title", "Keywords", "Model", "ModelAudio")],
-        templates=RETELL_TEMPLATES, css=CSS)
+    voice_model = genanki.Model(
+        VOICE_MODEL_ID, "母艦 声 v2",
+        fields=[{"name": n} for n in ("Title", "Count", "Lines", "Audio", "Notes")],
+        templates=VOICE_TEMPLATES, css=CSS)
     story_deck = genanki.Deck(STORY_DECK[1], STORY_DECK[0])
-    retell_deck = genanki.Deck(RETELL_DECK[1], RETELL_DECK[0])
+    voice_deck = genanki.Deck(RETELL_DECK[1], RETELL_DECK[0])
     media_dir = os.path.join(CACHE_DIR, "media")
     os.makedirs(media_dir, exist_ok=True)
     media = []
     tag = f"mokan_{data['week'].replace('-', '').lower()}"
     for ep in data["episodes"]:
         n = ep["ep"]
+        first = ep["listen"][0][0]
         listen_mp3 = to_mp3([tts_wav(line, voices[who], cfg) for who, line in ep["listen"]], cfg)
-        model_mp3 = to_mp3([tts_wav(ep["retell_model"], voices["narrator"], cfg)], cfg)
+        shadow = [ep["listen"][s["line"]] for s in ep["shadow"]]
+        voice_mp3 = to_mp3([tts_wav(line, voices[who], cfg) for who, line in shadow], cfg)
         listen_name = f"{tag}_ep{n}_listen.mp3"
-        model_name = f"{tag}_ep{n}_retell.mp3"
-        for name, b in ((listen_name, listen_mp3), (model_name, model_mp3)):
+        voice_name = f"{tag}_ep{n}_voice.mp3"
+        for name, b in ((listen_name, listen_mp3), (voice_name, voice_mp3)):
             p = os.path.join(media_dir, name)
             with open(p, "wb") as f:
                 f.write(b)
             media.append(p)
-        listen_html = "".join(
-            f'<div class="line"><span class="who">{html.escape(who)}</span>{html.escape(line)}</div>'
-            for who, line in ep["listen"])
-        words_html = "<br>".join(
-            f"<b>{html.escape(w)}</b> {html.escape(ja)} — <i>{html.escape(ex)}</i>"
-            for w, ja, ex in ep["target_words"])
-        kw_html = "".join(f'<span class="kw">{html.escape(k)}</span>' for k in ep["retell_keywords"])
+        ja = split_ja(ep["listen_ja"])
+        targets = [w for w, _ja, _ex in ep["target_words"]]
+        cast = []
+        for who in dict.fromkeys(w for w, _ in ep["listen"]):
+            mark, cls, _ = _who_class(who, first)
+            cast.append(f'<span class="av big {cls}">{mark}</span>')
+        audio_html = (f'<div class="who2">{"".join(cast)}</div>'
+                      f'<div class="play"><span class="tri"></span>会話を聞く[sound:{listen_name}]</div>')
+        words_html = ('<div class="chips">' + "".join(f"<span>{html.escape(w)}</span>" for w in targets) + "</div>"
+                      + '<div class="wm">' + "".join(
+                          f"<div><b>{html.escape(w)}</b> {html.escape(m)}<br><i>{html.escape(ex)}</i></div>"
+                          for w, m, ex in ep["target_words"]) + "</div>")
         story_deck.add_note(genanki.Note(
             model=story_model,
-            fields=[ep["title"], listen_html, ep["listen_ja"], f"[sound:{listen_name}]",
-                    ep["read"], ep["read_ja"], words_html],
+            fields=[title_html(data, ep), bubbles(ep["listen"], ja, first, targets), ep["listen_ja"],
+                    audio_html, _highlight(ep["read"], targets), ep["read_ja"], words_html],
             guid=genanki.guid_for("mokan-story", data["series"], data["week"], n),
             due=n, tags=["母艦::物語", tag]))
-        retell_deck.add_note(genanki.Note(
-            model=retell_model,
-            fields=[ep["title"], kw_html, html.escape(ep["retell_model"]), f"[sound:{model_name}]"],
-            guid=genanki.guid_for("mokan-retell", data["series"], data["week"], n),
+        shadow_ja = [ja[s["line"]] if s["line"] < len(ja) else "" for s in ep["shadow"]]
+        notes_html = "".join(f"<div><b>{html.escape(p)}</b> {html.escape(m)}</div>" for p, m in ep["shadow_notes"])
+        voice_deck.add_note(genanki.Note(
+            model=voice_model,
+            fields=[title_html(data, ep), f"{len(shadow)} 文", bubbles(shadow, shadow_ja, first,
+                                                                    [s["hl"] for s in ep["shadow"]]),
+                    f"[sound:{voice_name}]", notes_html],
+            guid=genanki.guid_for("mokan-voice", data["series"], data["week"], n),
             due=n, tags=["母艦::物語", tag]))
         print(f"第{n}話: 音声 2 つ")
-    pkg = genanki.Package([story_deck, retell_deck])
+    pkg = genanki.Package([story_deck, voice_deck])
     pkg.media_files = media
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     pkg.write_to_file(out_path)
