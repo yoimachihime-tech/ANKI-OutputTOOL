@@ -321,3 +321,5 @@ Default のままだと新規が 1 日 3 枚で、01 に第 1 話と第 2 話が
 - 置く前の見直し(xhigh・1 回):止める 1 件 = 23:00 のタスクは pythonw で、sys.stdout が None → button_rule・today_pick・guide_card が最初の行で落ち、記録も残らない(写しの確かめは画面ありの python でしたため通した)。直し:capture.py と同じく `if sys.stdout is not None` で囲み、思わぬ誤りは traceback を coach.log に書いて終了コード 3。pythonw で写しに 4 つとも回し、終了コード 0・coach.log に記録を確かめた。
 - 同じ回に入れた一覧の物:nightly の段ごとの時間の上限(取り込み 180 分・ほか 20 分)/today_pick は --col の時に --state を必須に/置く時に make_signal_cards.py --apply も回す(05 の押し方の文を新しく)/文書のずれ(RSS は 5 本・タスクの説明)。
 - 一覧へ(次の回):L2 押した数の数え漏れ(基準を「数え終えた記録の id の最大」に)/L3「残す」晩にカードのリンクと記録が合うかを見る/L4 最初の同期の失敗・最初の晩に番組が取れない・段が表から消えた・記録の json が壊れた時の止まり方(今は traceback が記録に残る)・型ごとに飛ばして記録/L5 --remove は STEPS からも外す/L7 取り込みが送る前に止まった晩に、次の段の同期がカードを音声より先に送る/L8 写しが 1 晩に最大 3 個で、保てる晩が 5〜7 に縮む。
+
+- 置いた:2026-12-08 16:37 に本物へ make_signal_cards → button_rule(20 型)→ today_pick(段 1・News in Levels)→ guide_card(00 に 1 枚)の順で書いて送った(4 つとも終了コード 0・送っていない印 0)。16:38 に 23:00 のタスクを nightly.py へ登録し直した。今夜 23:00 から夜の仕事は 4 段。
