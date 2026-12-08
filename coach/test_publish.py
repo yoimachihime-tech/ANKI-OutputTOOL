@@ -1,0 +1,165 @@
+"""publish.py と、board.py のカレンダーの重ねの試験(偽のシート・一時の場所。本物のシートとコレクションに触らない)。
+
+  C:\\Python314\\python.exe test_publish.py
+"""
+import datetime as dt
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.dirname(HERE))
+import board  # noqa: E402
+import common  # noqa: E402
+import publish  # noqa: E402
+
+FAILS = []
+
+
+def check(name: str, ok: bool) -> None:
+    print(("OK  " if ok else "NG  ") + name)
+    if not ok:
+        FAILS.append(name)
+
+
+class FakeSheets:
+    """spreadsheets() の入口だけを真似る。_Coach の A:B を 2 次元の並びで持ち、書いた範囲を記録する"""
+
+    def __init__(self, rows=None, tabs=("添削結果",)):
+        self.rows = [list(r) for r in (rows or [])]
+        self.tabs = list(tabs)
+        self.writes = []  # (範囲, 値)
+        self.added = []
+
+    def spreadsheets(self):
+        return self
+
+    def values(self):
+        return self
+
+    def get(self, spreadsheetId=None, range=None, fields=None):
+        if fields:
+            return _Exec({"sheets": [{"properties": {"title": t}} for t in self.tabs]})
+        return _Exec({"values": [list(r) for r in self.rows]})
+
+    def batchUpdate(self, spreadsheetId=None, body=None):
+        if "requests" in body:
+            for rq in body["requests"]:
+                p = rq["addSheet"]["properties"]
+                self.added.append(p)
+                self.tabs.append(p["title"])
+            return _Exec({})
+        for d in body["data"]:
+            n = int(d["range"].split("!B")[1])
+            self.writes.append((d["range"], d["values"][0][0]))
+            self.rows[n - 1][1:2] = [d["values"][0][0]]
+        return _Exec({})
+
+    def append(self, spreadsheetId=None, range=None, valueInputOption=None, insertDataOption=None, body=None):
+        for r in body["values"]:
+            self.writes.append(("append:" + r[0], r[1]))
+            self.rows.append(list(r))
+        return _Exec({})
+
+
+class _Exec:
+    def __init__(self, v):
+        self.v = v
+
+    def execute(self):
+        return self.v
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    tmp = tempfile.mkdtemp()
+    try:
+        for name in ("DECISIONS_PATH", "ROADMAP_PATH", "ANSWERS_PATH", "CALENDAR_PATH"):
+            setattr(publish, name, os.path.join(tmp, name.lower() + ".json"))
+        board.CALENDAR_PATH = publish.CALENDAR_PATH
+
+        # 1. タブが無ければ隠しタブで作る
+        fake = FakeSheets()
+        tab = publish.CoachTab(fake, "SID")
+        tab.ensure()
+        check("無ければ _Coach を隠しで作る", fake.added == [{"title": "_Coach", "hidden": True}])
+
+        # 2. pull:answers は id ごとに新しい方・読んだ印を残す・壊れた行は飛ばす・calendar は日付だけ
+        publish.write_json(publish.ANSWERS_PATH, [{"id": "q1", "choice": "はい", "at": "2026-12-09T07:00", "read": True}])
+        fake = FakeSheets([
+            ["answers", json.dumps([{"id": "q1", "choice": "はい", "at": "2026-12-09T07:00"},
+                                    {"id": "q2", "choice": "いいえ", "note": "あとで", "at": "2026-12-09T07:05"},
+                                    {"choice": "id が無い"}], ensure_ascii=False)],
+            ["calendar", json.dumps({"2026-12-18": "休み", "x": "休み", "2026-12-22": 3}, ensure_ascii=False)],
+            ["today", "{壊れた"],
+        ], tabs=("_Coach",))
+        n, c = publish.pull(publish.CoachTab(fake, "SID"))
+        got = {a["id"]: a for a in publish.read_json(publish.ANSWERS_PATH, [])}
+        check("新しい答えは 1 件(同じ時刻の q1 は数えない)", n == 1)
+        check("q1 の読んだ印は残る", got["q1"].get("read") is True)
+        check("q2 は読んでいない印で入る", got["q2"].get("read") is False and got["q2"]["note"] == "あとで")
+        check("カレンダーは日付の形の物だけ", c == 1 and publish.read_json(publish.CALENDAR_PATH, {}) == {"2026-12-18": "休み"})
+        check("pull はシートに書かない", fake.writes == [])
+
+        # 3. write:PC の行だけ・ある行は update・無い行は末尾へ・Web の行に書かない
+        before_answers = fake.rows[0][1]
+        tab = publish.CoachTab(fake, "SID")
+        tab.write({"today": {"board": "00 12/9水"}, "decisions": [], "published_at": "x"})
+        ranges = [r for r, _v in fake.writes]
+        check("today は今ある 3 行目を update", "'_Coach'!B3" in ranges)
+        check("decisions・published_at は末尾に足す", "append:decisions" in ranges and "append:published_at" in ranges)
+        check("answers・calendar の行は変わらない", fake.rows[0][1] == before_answers and fake.rows[1][0] == "calendar")
+        try:
+            tab.write({"answers": []})
+            check("Web の持ち物を書こうとしたら止まる", False)
+        except common.CoachStop:
+            check("Web の持ち物を書こうとしたら止まる", True)
+
+        # 4. 答えを読む:読んでいない物だけ出して印を付ける
+        publish.write_json(publish.DECISIONS_PATH, [{"id": "q2", "question": "試しの問い"}])
+        check("読んでいない答えは 1 件", publish.show_answers() == 1)
+        check("2 回目は 0 件", publish.show_answers() == 0)
+
+        # 5. board:カレンダーの重ね
+        publish.write_json(publish.CALENDAR_PATH, {"2026-12-16": "休み", "2026-12-17": "短い日", "2026-12-15": "前倒し",
+                                                   "2026-12-21": "知らない種類"})
+        rules = board.load_rules()
+        check("休みは日付の分 0", board.planned_min(rules, dt.date(2026, 12, 16)) == 0)
+        check("短い日は日付の分 30", board.planned_min(rules, dt.date(2026, 12, 17)) == 30)
+        check("前倒しは分を変えず前倒しの日に", board.planned_min(rules, dt.date(2026, 12, 15)) == 80
+              and "2026-12-15" in rules["前倒しの日"])
+        check("知らない種類は使わない", board.planned_min(rules, dt.date(2026, 12, 21)) == 80)
+
+        class D:  # board.Days の代わり(学んだ日だけを返す)
+            def __init__(self, r):
+                self.rules = r
+
+            def rest(self, day):
+                return board.planned_min(self.rules, day) == 0
+
+        d = D(rules)
+        check("休みの日", board.kinds_of(d, dt.date(2026, 12, 16)) == ["休みの日"])
+        check("短い日", board.kinds_of(d, dt.date(2026, 12, 17)) == ["短い日"])
+        check("押した休みの前の日 = 休みの前の日(12/15 は前倒しも押した)", board.kinds_of(d, dt.date(2026, 12, 15)) == ["休みの前の日"])
+        # 12/18(金)は短い日の次。短い日は休みに数えないので片付けの日ではなく、土曜の前なので休みの前の日
+        check("短い日の次の日は片付けの日にならない", board.kinds_of(d, dt.date(2026, 12, 18)) == ["休みの前の日"])
+        check("休みの次の日は片付けの日", board.kinds_of(D(dict(rules, **{"日付の分": {"2026-12-16": 0}})), dt.date(2026, 12, 17))
+              == ["片付けの日"])
+
+        # 6. 予定カードの判断の行
+        publish.write_json(publish.DECISIONS_PATH, [{"id": "q1"}, {"id": "q2"}, {"id": "q3"}])
+        publish.write_json(publish.ANSWERS_PATH, [{"id": "q1", "read": True}, {"id": "q2", "read": False}])
+        lines = board.decision_lines()
+        check("待ち 1 件・読んでいない答え 1 件", lines == ["判断 1 件が待っています(Web ツールの予定の画面で答えられます)",
+                                                   "答え 1 件は、次の会話で Claude が読みます"])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("全部 OK" if not FAILS else f"NG {len(FAILS)} 件")
+    sys.exit(1 if FAILS else 0)
+
+
+if __name__ == "__main__":
+    main()

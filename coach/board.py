@@ -31,9 +31,31 @@ LINK_TEXT = "使い方 ›"
 PRESS = "読んだら、ボタンは押さずに戻ってください(押しても次の朝に元に戻ります)。"
 
 
+CALENDAR_PATH = os.path.join(common.DATA_DIR, "calendar.json")  # Web ツールの予定の画面で押した日(publish.py --pull が写す)
+
+
 def load_rules() -> dict:
+    """表に、Web のカレンダーで押した日を重ねる(日付の分・前倒しの日)。種類の意味は表の「カレンダーの種類」"""
     with open(RULES_PATH, encoding="utf-8") as f:
-        return json.load(f)
+        rules = json.load(f)
+    try:
+        with open(CALENDAR_PATH, encoding="utf-8") as f:
+            cal = json.load(f) or {}
+    except (OSError, ValueError):
+        cal = {}
+    kinds = {k["name"]: k for k in rules.get("カレンダーの種類", [])}
+    over = dict(rules.get("日付の分") or {})
+    ahead = set()
+    for day, name in cal.items():
+        k = kinds.get(name)
+        if k is None:
+            continue  # 知らない種類は使わない(表に無い物で予定を変えない)
+        if k.get("minutes") is None:
+            ahead.add(day)
+        else:
+            over[day] = int(k["minutes"])
+    rules["日付の分"], rules["前倒しの日"] = over, ahead
+    return rules
 
 
 def planned_min(rules: dict, day: dt.date) -> int:
@@ -110,10 +132,12 @@ def kinds_of(days: Days, today: dt.date) -> list:
     rules = days.rules
     if planned_min(rules, today) == 0:
         return ["休みの日"]
+    if planned_min(rules, today) < max(int(v) for v in rules["曜日の分"].values()):
+        return ["短い日"]  # Web のカレンダーで「短い日」を押した日など(分が目安より少ない日)
     out = []
     if days.rest(today - dt.timedelta(days=1)):
         out.append("片付けの日")
-    if planned_min(rules, today + dt.timedelta(days=1)) == 0:
+    if planned_min(rules, today + dt.timedelta(days=1)) == 0 or today.isoformat() in rules.get("前倒しの日", ()):
         out.append("休みの前の日")
     return out or ["ふつうの日"]
 
@@ -170,6 +194,8 @@ def ahead_info(col, days: Days, today: dt.date) -> tuple:
     while planned_min(rules, d) == 0 and n < rules["前倒しの上限日"]:
         n += 1
         d += dt.timedelta(days=1)
+    if n == 0 and today.isoformat() in rules.get("前倒しの日", ()):
+        n = rules.get("前倒しの日数(休みが無い時)", 2)  # カレンダーで「前倒し」を押した日で、先に休みが無い時
     dids = row_dids(col, "04")
     if not n or not dids:
         return n, 0, 0
@@ -213,6 +239,21 @@ def write3_mark(col, day: dt.date, rollover: int) -> str:
     hit = col.db.scalar("select count() from revlog r join cards c on c.id = r.cid where c.nid = ? "
                         "and r.id >= ? and r.id < ? and r.ease >= 2", nid, start, day_end_ms(day, rollover))
     return "○" if hit else "なし"
+
+
+def decision_lines() -> list:
+    """判断の待ちと、Claude がまだ読んでいない答えの数(中身は Web ツールの予定の画面に出す)"""
+    import publish
+    asked = [d.get("id") for d in publish.read_json(publish.DECISIONS_PATH, [])]
+    answers = {a.get("id"): a for a in publish.read_json(publish.ANSWERS_PATH, [])}
+    waiting = sum(1 for i in asked if i not in answers)
+    unread = sum(1 for a in answers.values() if not a.get("read"))
+    out = []
+    if waiting:
+        out.append(f"判断 {waiting} 件が待っています(Web ツールの予定の画面で答えられます)")
+    if unread:
+        out.append(f"答え {unread} 件は、次の会話で Claude が読みます")
+    return out
 
 
 def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
@@ -261,6 +302,7 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
     if planned_min(rules, y) > 0:
         voice = "○" if yd["行"].get("02", {}).get("枚", 0) else "なし"
         foot.append(f"昼の声 {voice} 夜の 3 文 {write3_mark(col, y, days.rollover)}")
+    foot += decision_lines()
     body = "<br>".join(out) + "<hr>" + "<br>".join(html.escape(x) for x in foot)
     title = f"{today.month}/{today.day}({WEEK[today.weekday()]}) {' ・ '.join(kinds)}"
     url = guide_card.guide_link(cfg)
