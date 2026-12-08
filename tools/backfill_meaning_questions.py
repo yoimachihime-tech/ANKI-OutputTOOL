@@ -78,7 +78,10 @@ DEFAULT_CACHE_PATH = os.path.join(BASE_DIR, "temp", "meaning_backfill.json")
 SCHEMA_PATH = os.path.join(BASE_DIR, "docs", "shared", "grammar_multi_response_schema.json")
 
 NOTETYPE_NAME = "Grammar Multi (文法・複数出題形式)"
-DECK_NAME = "02.単語・MindTips::文法・用法"
+sys.path.insert(0, BASE_DIR)
+import deck_names  # noqa: E402
+
+DECK_NAME = deck_names.DECK_NAMES["grammar_multi"]
 PATTERN_RANK = {"選択問題": 0, "誤り訂正問題": 1, "記述式・書き換え問題": 2}
 GROUP_GAP_MS = 5000
 

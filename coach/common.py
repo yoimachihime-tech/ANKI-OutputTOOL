@@ -102,6 +102,45 @@ def sync(col, auth, *, allow_initial_download: bool = False):
     raise CoachStop(f"全同期を求められました({name})。何もせずに止まります。手で確かめてください。")
 
 
+def sync_media(col, auth, timeout_min: int = 90) -> None:
+    """音声などの同期。裏で動くので、終わるまで待つ。最初の 1 回は AnkiWeb の音声を全部取り寄せる。"""
+    import sqlite3
+    import time
+
+    # 守り: 音声の台帳(.media.db2)に載っている数より、フォルダの中のファイルが少なければ止める。
+    # rslib は「台帳にあってフォルダに無い」ファイルを「消した」として AnkiWeb へ送るため、フォルダだけが
+    # 空になった日に同期すると、AnkiWeb と iPhone の音声が消える。フォルダと .db2 は対で扱う。
+    media_dir = COL_PATH[: -len(".anki2")] + ".media"
+    media_db = COL_PATH[: -len(".anki2")] + ".media.db2"
+    if os.path.exists(media_db):
+        con = sqlite3.connect(f"file:{media_db}?mode=ro", uri=True)
+        try:
+            listed = con.execute("select count() from media where csum is not null").fetchone()[0]
+        finally:
+            con.close()
+        have = len(os.listdir(media_dir)) if os.path.isdir(media_dir) else 0
+        if have < listed:
+            raise CoachStop(f"音声のフォルダが {have} 個で、台帳の {listed} 個より少ないので止めます"
+                            "(このまま同期すると AnkiWeb の音声を消してしまう)")
+    col.sync_media(auth)
+    start = time.time()
+    last = ""
+    while True:
+        st = col.media_sync_status()
+        prog = getattr(st, "progress", None)
+        text = f"{getattr(prog, 'checked', '')} {getattr(prog, 'added', '')} {getattr(prog, 'removed', '')}".strip()
+        if text and text != last and int(time.time() - start) % 30 < 2:
+            log(f"音声の同期: {text}")
+            last = text
+        if not getattr(st, "active", False):
+            break
+        if time.time() - start > timeout_min * 60:
+            col.abort_media_sync()
+            raise CoachStop(f"音声の同期が {timeout_min} 分で終わらなかったので止めました(次の回で続きから)")
+        time.sleep(1)
+    log(f"音声の同期: 終わり({int(time.time() - start)} 秒)")
+
+
 def fail(msg: str) -> None:
     log("止まりました: " + msg)
     sys.exit(2)

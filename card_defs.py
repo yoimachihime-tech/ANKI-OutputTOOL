@@ -89,7 +89,13 @@ def list_defs(path: str = None) -> list:
 def get_def(key: str, path: str = None) -> dict:
     """指定したkeyの定義を返す。無ければNone。"""
     data = load_defs(path)
-    return data["defs"].get(key)
+    d = data["defs"].get(key)
+    # 出力先のデッキ名は deck_names.py が唯一の置き場(card_defs.json に古い名前が残っていても、こちらが勝つ)
+    import deck_names
+
+    if d is not None and key in deck_names.DECK_NAMES:
+        d = dict(d, deck_name=deck_names.DECK_NAMES[key])
+    return d
 
 
 def upsert_def(entry: dict, path: str = None) -> None:

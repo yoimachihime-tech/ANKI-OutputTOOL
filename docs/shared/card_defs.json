@@ -7,7 +7,7 @@
       "notetype_name": "Vocab (単語 v1)",
       "model_id": 1907245001123,
       "deck_id": 1785112749312,
-      "deck_name": "02.単語・MindTips::単語",
+      "deck_name": "03 すきま・自分の弱点::単語",
       "dedup_key": "word",
       "fields": [
         {
@@ -191,7 +191,7 @@
       "notetype_name": "Grammar Multi (文法・複数出題形式)",
       "model_id": 1907250010123,
       "deck_id": 1907231458999,
-      "deck_name": "02.単語・MindTips::文法・用法",
+      "deck_name": "03 すきま・自分の弱点::文法・用法",
       "fields": [
         {
           "anki_name": "Pattern",
@@ -435,7 +435,7 @@
       "notetype_name": "ATSU方式 (音読用・TTS対応)",
       "model_id": 1787203000001,
       "deck_id": 1907280020001,
-      "deck_name": "02.単語・MindTips::習熟用",
+      "deck_name": "03 すきま・自分の弱点::習熟用",
       "fields": [
         {
           "anki_name": "DeckTitle",
@@ -715,7 +715,7 @@
       "notetype_name": "Grammar DailyConversation (日次英作文添削 v1)",
       "model_id": 1907260020123,
       "deck_id": 1907260010001,
-      "deck_name": "02.単語・MindTips::DailyConversation",
+      "deck_name": "03 すきま・自分の弱点::DailyConversation",
       "fields": [
         {
           "anki_name": "Pattern",

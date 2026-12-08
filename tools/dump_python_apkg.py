@@ -44,6 +44,9 @@ import grammar_multi_builder  # noqa: E402
 import build_shuujuku_v1  # noqa: E402
 import build_grammar_dailyconv_v1_final as dailyconv_canon  # noqa: E402
 import deck_builder  # noqa: E402
+import deck_names  # noqa: E402
+
+deck_names.apply()  # 出力先のデッキ名は deck_names.py が唯一の置き場
 
 # Web版が guid を再実装しているため、代表的な入力での一致も確認する。
 # (フィールド構成が変わっても検出できるよう、apkg 本体とは別に見る)

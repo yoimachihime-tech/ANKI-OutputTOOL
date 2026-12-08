@@ -21,6 +21,9 @@ try:
     import genanki
 
     import build_grammar_dailyconv_v1_final as _builder
+    import deck_names
+
+    deck_names.apply()  # 出力先のデッキ名は deck_names.py が唯一の置き場
     DECK_BUILDER_AVAILABLE = True
 except ImportError:
     DECK_BUILDER_AVAILABLE = False

@@ -31,7 +31,9 @@ import genanki
 import build_grammar_multi_v1_updated as canon
 
 DECK_ID = 1907231458999
-DECK_NAME = '02.単語・MindTips::文法・用法'
+import deck_names  # noqa: E402
+
+DECK_NAME = deck_names.DECK_NAMES["grammar_multi"]
 
 
 def build_guid(topic_key: str, note_index: int, batch_key: str = None) -> str:

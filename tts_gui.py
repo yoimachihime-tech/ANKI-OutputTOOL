@@ -1775,10 +1775,12 @@ class AnkiTTSApp(_BaseTk):
         # 表示用のデッキ名。実体はそれぞれ card_defs.json /
         # grammar_multi_builder.DECK_NAME / build_grammar_dailyconv_v1_final.DECK_NAME
         # が持っており、ここはラベル文言としてのみ使う。
+        import deck_names
+
         due_labels = {
-            "word": "単語 (02.単語・MindTips::単語):",
-            "grammar_multi": "AIに質問 (02.単語・MindTips::文法・用法):",
-            "daily": "DailyConversation (02.単語・MindTips::DailyConversation):",
+            "word": f"単語 ({deck_names.DECK_NAMES['word']}):",
+            "grammar_multi": f"AIに質問 ({deck_names.DECK_NAMES['grammar_multi']}):",
+            "daily": f"DailyConversation ({deck_names.DECK_NAMES['daily']}):",
         }
         self.due_counter_vars = {}
         for key in due_counter.COUNTER_KEYS:
