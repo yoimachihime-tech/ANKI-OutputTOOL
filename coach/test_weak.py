@@ -36,8 +36,19 @@ ITEM_CASES = [
                        "faces": [D("I'm looking forward to ___ you next week.", ["see", "seeing"], "seeing")]}, {"K4"}),
     ("K4 違う文なら通る", {"faces": [D("I'm looking forward to ___ you.", ["see", "seeing"], "seeing"),
                                    B("I look forward to ___ from you.", "hearing")]}, set()),
-    ("K6 つづりの直し 2 文字", {"original": "I saw teh movie.", "corrected": "I saw the movie.",
-                             "faces": [B("I saw ___ film.", "a")]}, {"K6"}),
+    # K6 は「文字だけ見て同じ」(大小・句読点・空白だけの違い)の時だけ(2026-12-08 夜の見直し S2)
+    ("K6 大小と句読点だけの直し", {"original": "i saw the movie", "corrected": "I saw the movie.",
+                              "faces": [B("I saw ___ film.", "a")]}, {"K6"}),
+    ("K6 空白と句読点だけの直し", {"original": "Hello , world", "corrected": "Hello, world!",
+                              "faces": [B("I saw ___ film.", "a")]}, {"K6"}),
+    ("K6 つづりの直しは通る(teh → the)", {"original": "I saw teh movie.", "corrected": "I saw the movie.",
+                                     "faces": [B("I saw ___ film.", "a")]}, set()),
+    ("K6 三単現は通る(go → goes)", {"original": "He go to school.", "corrected": "He goes to school.",
+                                 "faces": [B("She ___ to work by bus.", "goes")]}, set()),
+    ("K6 過去形は通る(walk → walked)", {"original": "I walk there yesterday.", "corrected": "I walked there yesterday.",
+                                    "faces": [B("We ___ home last night.", "walked")]}, set()),
+    ("K6 複数形は通る(cat → cats)", {"original": "I have two cat.", "corrected": "I have two cats.",
+                                 "faces": [B("She has three ___.", "dogs")]}, set()),
     ("K6 文法の直しは通る", {"original": "I have lived here since three years.", "corrected": "I have lived here for three years.",
                           "faces": [D("We have known her ___ ten years.", ["since", "for"], "for")]}, set()),
 ]
@@ -59,6 +70,20 @@ def main():
         ok = got == want
         bad += not ok
         print(("OK " if ok else "NG ") + f"{name}: 欲しい {sorted(want)} / 出た {sorted(got)}")
+    # K6 の分け方(2026-12-08 夜 S2):same = 大小・句読点・空白だけ / small = 小さい直し / "" = 大きい直し
+    for o, c, want in [("i saw the movie", "I saw the movie.", "same"), ("Hello , world", "Hello, world!", "same"),
+                       ("He go to school.", "He goes to school.", "small"), ("I walk there.", "I walked there.", "small"),
+                       ("I have two cat.", "I have two cats.", "small"), ("I saw teh movie.", "I saw the movie.", "small"),
+                       ("I have lived here since three years.", "I have lived here for three years.", "")]:
+        got = g.fix_kind(o, c) if hasattr(g, "fix_kind") else "なし"
+        bad += got != want
+        print(("OK " if got == want else "NG ") + f"直しの分け: {o} → {c}: 欲しい {want!r} / 出た {got!r}")
+    pairs = [("He go to school.", "He goes to school.", ("go", "goes")),
+             ("I Walk there.", "I walked there.", ("walk", "walked"))]
+    for o, c, want in pairs:
+        got = g.slip_pair(o, c) if hasattr(g, "slip_pair") else None
+        bad += got != want
+        print(("OK " if got == want else "NG ") + f"直す前と後の語: {o} → {c}: 欲しい {want} / 出た {got}")
     # 型:表のテンプレに読み上げの欄が無い(K5)・面 2〜4 は開ける印が無いと出ない・ヒントの下線の数
     k5 = all("Say" not in t["qfmt"] for t in wt.TEMPLATES)
     gate = all(f"{{{{#Open{n}}}}}" in wt.TEMPLATES[n - 1]["qfmt"] for n in range(2, wt.N_FACES + 1))

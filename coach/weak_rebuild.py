@@ -1,0 +1,342 @@
+"""03 で何度も忘れたカードを、新しい型「母艦 弱点 v1」で作り直す(夜の組。設計書「03 の作り直し」)。
+
+- 03 とその下(フィルターデッキに入っているカードは家のデッキで数える)の、保留でないカードのうち、忘れ(lapses)が 3 以上(弱点の型は開けた面 = 面 2 以降で 2 以上)。
+- 1 日 8 ノートまで(表 weak_rules.json の max_per_day。その日 = Anki の日・区切り 4 時。数は元のノートの札「母艦::作り直し済み::<日付>」で数える)。
+- 元の型ごとの種類と読む欄は表 weak_rules.json の rebuild.sources(新しい型も 1 行で足せる)。表に無い型は飛ばす。
+- 新しいノートは元のカードと同じデッキへ・札「母艦::作り直し」。元のノートは消さず、全カードを保留にして
+  札「母艦::作り直し済み」を付ける(判定の時にまとめて聞く)。型の付け替えはしない(全同期になるため)。
+- 3 回作れなかったノートは飛ばす(帳面 %LOCALAPPDATA%\\AnkiCoach\\weak_rebuild.json)。AI の上限・回線の失敗は数えない。
+- 音声は取り込みと同じ部品(.apkg を組み、名前が Say で終わる欄に音声 → 取り込み)。
+
+既定は下見(候補を出すだけ。AI は呼ばない)。--apply で作って書き、ふつうの同期で送る。--col で写しに回す(同期しない)。
+全同期の印(scm)・usn には触らない。確かめで食い違い・同期の失敗は、書く前の写しへ戻す。
+"""
+import argparse
+import datetime as _dt
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.dirname(HERE))
+import common  # noqa: E402
+import weak_make  # noqa: E402
+import weak_open  # noqa: E402
+import weak_type as wt  # noqa: E402
+
+STATE_PATH = os.path.join(common.DATA_DIR, "weak_rebuild.json")
+GUID_PREFIX = "bokan-weak-rebuild"
+SAME_KIND = "同じ"
+
+
+def load_state(path: str = None) -> dict:
+    import json_store
+    d = json_store.read_json(path or STATE_PATH, {})
+    return d if isinstance(d, dict) else {}
+
+
+def save_state(state: dict, path: str = None) -> None:
+    import json_store
+    os.makedirs(common.DATA_DIR, exist_ok=True)
+    json_store.write_json(path or STATE_PATH, state)
+
+
+def row03_dids(col) -> dict:
+    """03 とその下の家のデッキ(フィルターデッキは除く = 新しいノートの行き先にしない。見直し D)。"""
+    did, name = common.row_deck(col, "03")
+    return {d.id: d.name for d in col.decks.all_names_and_ids()
+            if (d.id == did or d.name.startswith(name + "::")) and not col.decks.get(d.id).get("dyn")}
+
+
+def anki_day(col) -> str:
+    """Anki の日(区切りの時刻 = 既定 4 時。col.sched.today と同じ日)の日付。夜 0〜4 時は前の日(見直し F)。"""
+    return _dt.date.fromtimestamp(col.sched.day_cutoff - 86400).isoformat()
+
+
+def has_tag(tags: str, tag: str) -> bool:
+    t = tag.lower()
+    return any(x == t or x.startswith(t + "::") for x in tags.lower().split())
+
+
+def done_today(col, rb: dict, day: str) -> int:
+    return col.db.scalar("select count() from notes where lower(tags) like ?", f"% {rb['tag_old'].lower()}::{day} %")
+
+
+def candidates(col, rules: dict, state: dict) -> list:
+    """作り直す候補(ノートごとに 1 つ・忘れの多い順)。[{nid, cid, did, model, kind, lapses, guid}]"""
+    rb = rules["rebuild"]
+    dids = row03_dids(col)
+    q = ",".join(map(str, dids))
+    best = {}
+    # 家のデッキ(フィルターデッキに入っているカードは odid)で数える(見直し D)
+    for cid, nid, did, ord_, lapses, queue, mid, tags, guid in col.db.all(
+            f"select c.id, c.nid, case when c.odid then c.odid else c.did end, c.ord, c.lapses, c.queue, n.mid, n.tags, "
+            f"n.guid from cards c join notes n on n.id = c.nid "
+            f"where (case when c.odid then c.odid else c.did end) in ({q})"):
+        if queue == -1 or has_tag(tags, rb["tag_old"]):
+            continue
+        m = col.models.get(mid)
+        src = rb["sources"].get(m["name"])
+        if not src:
+            continue
+        if m["name"] == wt.MODEL_NAME:
+            if ord_ < 1 or lapses < rb["weak_opened_min_lapses"]:  # 開けた面(面 2 以降)で 2 回忘れた
+                continue
+        elif lapses < rb["min_lapses"]:
+            continue
+        if state.get(guid, {}).get("fails", 0) >= rb.get("max_fails", 3):
+            continue
+        if col.db.scalar("select 1 from notes where guid = ?", new_guid(guid)):
+            continue  # 作り直したノートがもうある(前の回が取り込みの後で止まった等)。AI を呼ぶ前に外す(見直し C)
+        if nid not in best or lapses > best[nid]["lapses"]:
+            best[nid] = {"nid": nid, "cid": cid, "did": did, "deck": dids[did], "model": m["name"],
+                         "lapses": lapses, "guid": guid}
+    return sorted(best.values(), key=lambda c: (-c["lapses"], c["cid"]))
+
+
+def pick(col, rules: dict, state: dict, day: str) -> tuple:
+    """(今夜作り直す候補, 候補の全数, 今日もう作り直した数)"""
+    rb = rules["rebuild"]
+    allc = candidates(col, rules, state)
+    done = done_today(col, rb, day)
+    return allc[: max(0, rb["max_per_day"] - done)], len(allc), done
+
+
+SOUND_RE = re.compile(r"\[sound:[^\]]*\]")
+
+
+def clean(text: str) -> str:
+    text = SOUND_RE.sub(" ", text or "")
+    text = re.sub(r"<br\s*/?>|</div>|</li>", " / ", text, flags=re.I)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip(" /")
+
+
+def source_of(col, c: dict, rules: dict) -> dict:
+    """候補のノートから、頼みの材料・種類・K6 の元の文を読む(表 rebuild.sources)。"""
+    src = rules["rebuild"]["sources"][c["model"]]
+    note = col.get_note(c["nid"])
+    keys = note.keys()
+    kind = src["kind"]
+    if kind == SAME_KIND:
+        kind = clean(note["Kind"]) if "Kind" in keys else ""
+    lines = [f"{f}: {clean(note[f])}" for f in src["fields"] if f in keys and clean(note[f])]
+    material = (f"何度も忘れた Anki のカード(型: {c['model']}・忘れ {c['lapses']} 回)の中身。"
+                f"学ぶ人がここで取り違えている点を 1 つ選んでください:\n" + "\n".join(lines))
+    get = lambda name: clean(note[src[name]]) if src.get(name) and src[name] in keys else ""  # noqa: E731
+    return {"kind": kind, "material": material, "original": get("original"), "corrected": get("corrected")}
+
+
+def new_guid(old_guid: str) -> str:
+    import genanki
+    return genanki.guid_for(GUID_PREFIX, old_guid)
+
+
+def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=None, table=None) -> list:
+    """候補ごとに AI で中身を作る。[(候補, item)]。作れなかった候補は帳面の数を 1 つ進めて飛ばす。
+    呼ぶ段の失敗(上限・回線)はそこで止めて残りも呼ばない(数えない)。"""
+    import capture
+    table = table or weak_make.load_table()
+    key, model = cfg.get("gemini_api_key", ""), cfg.get("gemini_model") or "gemini-flash-latest"
+    out = []
+    for c in picks:
+        s = source_of(col, c, rules)
+        st = state.setdefault(c["guid"], {})
+        if s["kind"] not in table["kinds"]:
+            common.log(f"  作り直し: ノート {c['nid']} の種類「{s['kind']}」が kinds.json に無いので飛ばします")
+            continue
+        try:
+            item = weak_make.make_item(s["kind"], s["material"], key, model, guid_src=c["guid"],
+                                       source=f"作り直し({c['model']}・忘れ {c['lapses']} 回)",
+                                       original=s["original"], corrected=s["corrected"], call=call, table=table)
+        except Exception as e:  # noqa: BLE001 — 1 ノートの失敗で全体を止めない
+            if capture.is_call_error(e):
+                common.log(f"  作り直し: AI を呼べないので今夜はここまで: {str(e).splitlines()[0][:120]}")
+                break
+            st["fails"] = st.get("fails", 0) + 1
+            st["last_error"] = str(e)[:200]
+            common.log(f"  作り直し: ノート {c['nid']} を作れませんでした({st['fails']} 回目): {str(e)[:120]}")
+            continue
+        if item.get("skip"):
+            st["fails"] = rules["rebuild"].get("max_fails", 3)  # 小さい直し = 作り直さない(もう候補にしない)
+            st["last_error"] = item["skip"]
+            common.log(f"  作り直し: ノート {c['nid']} は {item['skip']} なので作りません")
+            continue
+        item["guid"] = new_guid(c["guid"])
+        out.append((c, item))
+        dropped = f"・外した面 {[d[0] for d in item['dropped']]}" if item["dropped"] else ""
+        common.log(f"  作り直し: ノート {c['nid']}({c['model']}・忘れ {c['lapses']})→「{item['key']}」"
+                   f" 面 {len(item['faces'])}{dropped}")
+    return out
+
+
+def build_apkg(made: list, rules: dict, out_path: str) -> int:
+    import genanki
+    decks = {}
+    for c, item in made:
+        d = decks.setdefault(c["did"], genanki.Deck(c["did"], c["deck"]))
+        for note in weak_make.build_notes([item], [rules["rebuild"]["tag_new"]]):
+            d.add_note(note)
+    pkg = [d for d in decks.values() if d.notes]
+    if pkg:
+        genanki.Package(pkg).write_to_file(out_path)
+    return sum(len(d.notes) for d in pkg)
+
+
+def totals(col) -> dict:
+    return {"cards": col.card_count(), "notes": col.note_count(), "revlog": col.db.scalar("select count() from revlog"),
+            "scm": col.db.scalar("select scm from col"), "susp": col.db.scalar("select count() from cards where queue = -1")}
+
+
+def write(col, made: list, apkg: str, rules: dict, day: str) -> dict:
+    """取り込み → 新しいカードを元のデッキへ → 元のノートを保留+札。確かめに使う数を返す。"""
+    import import_apkg
+    rb = rules["rebuild"]
+    before_ids = set(col.db.list("select id from cards"))
+    res = import_apkg.do_import(col, apkg)
+    added = [c for c in col.db.list("select id from cards") if c not in before_ids]
+    want_did = {item["guid"]: c["did"] for c, item in made}
+    for cid in added:
+        g = col.db.scalar("select n.guid from notes n join cards c on c.nid = n.id where c.id = ?", cid)
+        did = want_did.get(g)
+        if did and col.db.scalar("select did from cards where id = ?", cid) != did:
+            col.set_deck([cid], did)
+    old_cids = []
+    for c, _item in made:
+        cids = col.db.list("select id from cards where nid = ?", c["nid"])
+        old_cids += [x for x in cids if col.db.scalar("select queue from cards where id = ?", x) != -1]
+        note = col.get_note(c["nid"])
+        note.add_tag(rb["tag_old"])
+        note.add_tag(f"{rb['tag_old']}::{day}")
+        col.update_note(note)
+    if old_cids:
+        col.sched.suspend_cards(old_cids)
+    return {"added": added, "old_cids": old_cids, "import": res}
+
+
+def check(col, before: dict, made: list, w: dict, rules: dict) -> list:
+    after = totals(col)
+    k = len(made)
+    p = []
+    if after["notes"] - before["notes"] != k:
+        p.append(f"増えたノート {after['notes'] - before['notes']} が {k} と違う")
+    if len(w["added"]) != k or after["cards"] - before["cards"] != k:
+        p.append(f"増えたカード {after['cards'] - before['cards']} が {k}(面 1 だけ)と違う")
+    if after["revlog"] != before["revlog"]:
+        p.append("学習の記録の数が変わった")
+    if after["scm"] != before["scm"] or w["import"].get("全同期の印が進んだ"):
+        p.append("全同期の印が進んだ")
+    if after["susp"] - before["susp"] != len(w["old_cids"]):
+        p.append(f"保留の数 +{after['susp'] - before['susp']} が {len(w['old_cids'])} と違う")
+    for c, item in made:
+        nid = col.db.scalar("select id from notes where guid = ?", item["guid"])
+        if not nid:
+            p.append(f"新しいノートが無い(元 {c['nid']})")
+            continue
+        if col.db.scalar("select count() from cards where nid = ? and did <> ?", nid, c["did"]):
+            p.append(f"新しいノート {nid} のカードが元のデッキの外")
+        if col.db.scalar("select count() from cards where nid = ? and queue <> -1", c["nid"]):
+            p.append(f"元のノート {c['nid']} に保留でないカード")
+        if not has_tag(col.db.scalar("select tags from notes where id = ?", c["nid"]), rules["rebuild"]["tag_old"]):
+            p.append(f"元のノート {c['nid']} に札が無い")
+    return p
+
+
+def main() -> None:
+    if sys.stdout is not None:  # タスク スケジューラの pythonw では画面が無い(記録は coach.log へ)
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--col", help="写しのコレクション(同期しない)")
+    ap.add_argument("--no-audio", action="store_true", help="試し用: 音声を付けない")
+    ap.add_argument("--today", help="試し用: この日として数える(YYYY-MM-DD。--col の時だけ)")
+    args = ap.parse_args()
+    if args.today and not args.col:
+        common.fail("--today は写し(--col)の時だけ")
+    import tts_core
+    import gemini_client
+    cfg = tts_core.load_config()
+    gemini_client.FALLBACK_MODEL = cfg.get("gemini_fallback_model", gemini_client.DEFAULT_FALLBACK_MODEL)
+    rules = weak_open.load_rules()
+    day = args.today  # 無ければ同期の後に Anki の日(区切り 4 時)で決める(見直し F)
+    state = load_state() if args.apply and not args.col else {}
+    if args.col:
+        from anki.collection import Collection
+        col, auth = Collection(args.col), None
+    else:
+        auth = common.load_auth()
+        col = common.open_col()
+    dst = None
+    work = tempfile.mkdtemp(prefix="weak_rebuild_")
+    try:
+        if auth:
+            col, _ = common.sync(col, auth)
+        day = day or anki_day(col)
+        picks, n_all, done = pick(col, rules, state, day)
+        common.log(f"03 の作り直し: 候補 {n_all} ノート・今日もう {done}・今夜 {len(picks)}"
+                   f"(1 日 {rules['rebuild']['max_per_day']} まで)")
+        for c in picks:
+            common.log(f"  候補: ノート {c['nid']}({c['model']}・忘れ {c['lapses']}・{c['deck']})")
+        if not picks:
+            return
+        if not args.apply:
+            common.log("下見だけです(--apply で AI を呼んで作ります)")
+            return
+        made = make_items(col, picks, rules, cfg, state)
+        if not args.col:
+            save_state(state)
+        if not made:
+            return
+        raw = os.path.join(work, "rebuild_raw.apkg")
+        build_apkg(made, rules, raw)
+        final = raw
+        if not args.no_audio:
+            import capture
+            final = os.path.join(work, "rebuild.apkg")
+            common.log(f"音声: {capture.add_audio(raw, final, cfg)} 欄")
+        before = totals(col)
+        if auth:
+            col, dst = common.backup(col, "before_weak_rebuild")
+        try:
+            w = write(col, made, final, rules, day)
+            problems = check(col, before, made, w, rules)
+            if problems:
+                raise common.CoachStop("確かめで食い違い(送っていない): " + " / ".join(problems))
+        except BaseException:
+            if dst:
+                col.close(downgrade=False)
+                import tidy_cards
+                tidy_cards.restore(dst)
+                col = common.open_col()
+            raise
+        if auth:
+            try:
+                common.sync_media(col, auth)  # 音声を先に(取り込みと同じ順)
+                col, _ = common.sync(col, auth)
+            except BaseException as e:
+                col.close(downgrade=False)
+                import tidy_cards
+                tidy_cards.restore(dst)
+                col = common.open_col()
+                raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+        common.log(f"03 の作り直し: {len(made)} ノート" + ("・AnkiWeb へ送りました" if auth else ""))
+    except common.CoachStop as e:
+        common.fail(str(e))
+    finally:
+        col.close(downgrade=False)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 — pythonw では画面に出ないので、記録に残してから止まる
+        import traceback
+        common.log("止まりました(思わぬ誤り):\n" + traceback.format_exc())
+        sys.exit(3)

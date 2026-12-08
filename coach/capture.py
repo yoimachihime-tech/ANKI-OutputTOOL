@@ -5,6 +5,7 @@
 - 種類(単語 / 表現 / 英文 / 文法の質問 / Tips)ごとに、今ある部品でカードを作る。
 - カードは「03 すきま・自分の弱点::00 あなたが追加」に入れ、札「あなたが追加::<日付>」を付ける。
 - 音声を付け、写しに取り込み、AnkiWeb へ送る。送れた後に「カード化」の列へ「済み」と書く。
+- どの種類を 03 の新しい型「母艦 弱点 v1」で作るかは表 kinds.json の routes(weak_make.py。2026-12-08 夜)。
 
 1 行ごとに、作った中身を %LOCALAPPDATA%\\AnkiCoach\\capture_state.json に残す。途中で止まっても、
 次の回は AI を呼び直さずに続きから進む(料金と上限のむだを防ぐ)。
@@ -44,6 +45,11 @@ KINDS = ("単語", "表現", "英文", "文法の質問", "Tips")
 # 音声を付ける欄(名前で決める。新しい型が来てもこの規則で拾う)
 TTS_FIELD_NAMES = {"Answer", "Example", "English"}
 TTS_FIELD_RE = re.compile(r"^I\d+Ex\d+EN$")
+TTS_FIELD_SUFFIX = "Say"  # 03 の弱点の型(母艦 弱点 v1)の読み上げる欄 F1Say〜F4Say(裏にだけある = K5)
+
+
+def is_tts_field(name: str) -> bool:
+    return name in TTS_FIELD_NAMES or bool(TTS_FIELD_RE.match(name)) or name.endswith(TTS_FIELD_SUFFIX)
 
 
 # ---------------------------------------------------------------------------
@@ -228,19 +234,144 @@ def group_phrases(phrases: list, key: str, model: str) -> list:
     return groups
 
 
+# ---------------------------------------------------------------------------
+# 記録(1 行 1 件の jsonl):小さい直し(S2)と「できた」英文(U1)。2026-12-08 夜
+# ---------------------------------------------------------------------------
+def read_jsonl(path: str) -> list:
+    if not os.path.exists(path):
+        return []
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue  # 途中で切れた行は飛ばす(ほかの行は読む)
+            if isinstance(d, dict):
+                out.append(d)
+    return out
+
+
+def append_jsonl(path: str, rows: list) -> None:
+    if not rows:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def _now() -> str:
+    return _dt.datetime.now().isoformat(timespec="seconds")
+
+
+def count_slip(original: str, corrected: str, rid: str, apply: bool):
+    """小さい直し(weak_gates.fix_kind が small)を記録して数える。
+    同じ組(大小を無視)が「数える日数」以内に「カードにする回数」以上なら None(= カードにする)。
+    まだなら記録だけの印 {before, after, sentence, count}。小さい直しでなければ None。
+    記録は --apply の時だけ書く。同じ (id・組) は二重に書かず、数える時も id ごとに 1 回。"""
+    import weak_gates as g
+    import weak_open
+    if g.fix_kind(original, corrected) != "small":
+        return None
+    rules = weak_open.load_rules()
+    before, after = g.slip_pair(original, corrected)
+    path = os.path.join(common.DATA_DIR, rules.get("小さい直しの記録", "small_slips.jsonl"))
+    since = _dt.datetime.now() - _dt.timedelta(days=rules.get("小さい直しを数える日数", 60))
+    ids = set()
+    for r in read_jsonl(path):
+        if str(r.get("before", "")).lower() != before or str(r.get("after", "")).lower() != after:
+            continue
+        try:
+            when = _dt.datetime.fromisoformat(str(r.get("at", "")))
+        except ValueError:
+            continue
+        if when >= since:
+            ids.add(r.get("id"))
+    mine = any(r.get("id") == rid and str(r.get("before", "")).lower() == before
+               and str(r.get("after", "")).lower() == after for r in read_jsonl(path))
+    if apply and not mine:
+        append_jsonl(path, [{"before": before, "after": after, "sentence": original, "corrected": corrected,
+                             "at": _now(), "id": rid}])
+    ids.add(rid)
+    n = len(ids)
+    if n >= rules.get("小さい直しをカードにする回数", 2):
+        common.log(f"  小さい直し「{before} → {after}」が {n} 回目なのでカードにします")
+        return None
+    return {"before": before, "after": after, "sentence": original, "count": n}
+
+
+def write_done_records(records: list, rid: str) -> int:
+    """「記録だけ」の行き先(kinds.json の records)へ、送れた後に 1 行 1 件 {文・日時・種類・元の行の id}。
+    同じ (id・文) は二重に書かない。書いた数を返す。"""
+    import weak_make
+    table = weak_make.load_table()
+    by_path = {}
+    for r in records or []:
+        dest = weak_make.record_dest(r.get("to", ""), table)
+        if not dest:
+            common.log(f"  記録の行き先「{r.get('to')}」が kinds.json に無いので記録しません")
+            continue
+        by_path.setdefault(os.path.join(common.DATA_DIR, dest["file"]), []).append(r)
+    n = 0
+    for path, rs in by_path.items():
+        seen = {(d.get("id"), d.get("text")) for d in read_jsonl(path)}
+        new = []
+        for r in rs:
+            if (rid, r["text"]) in seen:
+                continue
+            seen.add((rid, r["text"]))
+            new.append({"text": r["text"], "at": _now(), "kind": r.get("kind", ""), "id": rid})
+        append_jsonl(path, new)
+        n += len(new)
+    return n
+
+
+def weak_render_error(made: dict) -> str:
+    """弱点の型の中身が描けるか(組み立ての前に見る。帳面に前の回の中身が残っていた時の守り。見直し S1)。"""
+    import weak_type as wt
+    for it in made.get("weak") or []:
+        try:
+            wt.note_fields(it)
+        except Exception as e:  # noqa: BLE001 — どんな崩れでもこの行だけの失敗にする
+            return f"「{it.get('key', '')}」: {type(e).__name__}: {e}"
+    return ""
+
+
 def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=None) -> dict:
     """1 行から作る中身(JSON にできる形)。{"word": [...], "shuujuku": [...], "grammar": [...],
     "daily_rows": [...], "tips": [...]}。作れなければ例外。
-    before_append: 添削結果のシートへ追記する直前に呼ぶ(帳面に「追記を始めた」と残すため。見直し 23)。"""
+    before_append: 添削結果のシートへ追記する直前に呼ぶ(帳面に「追記を始めた」と残すため。見直し 23)。
+
+    03 の新しい型(母艦 弱点 v1)で作る種類は表 kinds.json の routes で決める(weak_make)。
+    新しい型の中身は "weak"(K6 の小さい直しで作らなかった物は "weak_skipped")。"""
     import gemini_client as gc
+    import weak_make
     key, model = cfg.get("gemini_api_key", ""), cfg.get("gemini_model") or "gemini-flash-latest"
     kind, text, ctx = row["kind"], row["text"], row["context"]
+    table = weak_make.load_table()
     out = {}
+
+    def weak(to: str, material: str, guid_src: str, original: str = "", corrected: str = "") -> dict:
+        return weak_make.make_item(to, material, key, model, guid_src=guid_src, source=row.get("source", ""),
+                                   original=original, corrected=corrected, table=table)
+
+    def add_weak(items: list) -> None:
+        out.setdefault("weak", []).extend(i for i in items if not i.get("skip"))
+        skipped = [i["skip"] for i in items if i.get("skip")]
+        if skipped:
+            out.setdefault("weak_skipped", []).extend(skipped)
+
     if kind not in KINDS:
         raise ValueError(f"種類「{kind}」が分かりません({' / '.join(KINDS)} のどれか)")
     if not text:
         raise ValueError("本文が空です")
-    if kind == "単語":
+    to = weak_make.route(kind, table)
+    if kind != "英文" and weak_make.record_dest(to, table):
+        # 行き先が「記録だけ」(表の records)。カードは作らず、送れた後の「済み」で記録する(U1)
+        out["done_records"] = [{"text": text, "kind": kind, "to": to}]
+        return out
+    if kind == "単語" and to == weak_make.OLD:
         res = gc.generate_vocab_cards_from_words([(text, ctx)], key, model)
         if not res or res[0] is None:
             raise ValueError("単語カードを作れませんでした")
@@ -248,25 +379,50 @@ def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=Non
     elif kind == "表現":
         phrases = [p.strip() for p in text.splitlines() if p.strip()]
         # 似た表現だけを 1 枚にまとめ、ほかは別々のカードにする(2026-12-08 のユーザーの決め:イ)
-        out["shuujuku"] = [gc.generate_shuujuku_item_from_phrases([phrases[i] for i in g], key, model)
-                           for g in group_phrases(phrases, key, model)]
+        groups = [[phrases[i] for i in g] for g in group_phrases(phrases, key, model)]
+        if to == weak_make.OLD:
+            out["shuujuku"] = [gc.generate_shuujuku_item_from_phrases(g, key, model) for g in groups]
+        else:
+            add_weak([weak(to, weak_make.material_phrase(g, ctx), " | ".join(sorted(weak_make.norm(p) for p in g)))
+                      for g in groups])
     elif kind == "文法の質問":
-        q = text if not ctx else f"{text}\n(文脈: {ctx})"
-        out["grammar"] = gc.generate_grammar_multi_items_from_question(q, key, model)
-    elif kind == "Tips":
+        if to == weak_make.OLD:
+            q = text if not ctx else f"{text}\n(文脈: {ctx})"
+            out["grammar"] = gc.generate_grammar_multi_items_from_question(q, key, model)
+        else:
+            add_weak([weak(to, weak_make.material_question(text, ctx), text)])
+    elif kind == "Tips" and to == weak_make.OLD:
         memo = ctx or (gc.translate_to_japanese([text], key, model)[0] or "")
         out["tips"] = [{"english": text, "memo": memo, "source": row.get("source", "")}]
     elif kind == "英文":
         corrections = gc.correct_english_text(text, key, model)
         good = [c.get("original", "") for c in corrections if c.get("category") == "誤りなし" and c.get("original")]
         bad = [c for c in corrections if c.get("category") != "誤りなし"]
-        if good:
+        to_good, to_bad = weak_make.route("英文の正しい文", table), weak_make.route("英文の誤り", table)
+        if good and to_good == weak_make.OLD:
             items = gc.generate_shuujuku_items_from_sentences(good, key, model)
             # 作れなかった文を黙って捨てない(2026-12-08 の見直し)。添削結果への追記より前で止めるので、
             # やり直しても追記は二重にならない。
             if len(items) != len(good) or any(i is None for i in items) or getattr(items, "batch_error", ""):
                 raise ValueError("正しい英文のカードを作れなかった文があります")
             out["shuujuku"] = list(items)
+        elif good and weak_make.record_dest(to_good, table):
+            # 正しかった英文はカードにせず「できた」記録だけ(2026-12-08 夜 U1)
+            out["done_records"] = [{"text": s, "kind": "英文の正しい文", "to": to_good} for s in good]
+        elif good:
+            add_weak([weak(to_good, f"学ぶ人が書いた正しい英文: {s}", s) for s in good])
+        if bad and to_bad != weak_make.OLD:
+            # 新しい型の AI は、添削結果への追記より前に呼ぶ(追記の後で止まると二重に追記する窓を広げない)
+            # 小さい直しは数えて、同じ組が表の回数に届いた時だけカードにする(2026-12-08 夜 S2)
+            cards = []
+            for c in bad:
+                slip = count_slip(c.get("original", ""), c.get("corrected", ""), row_key(row), apply)
+                if slip:
+                    out.setdefault("slips", []).append(slip)
+                    continue
+                cards.append(weak(to_bad, weak_make.material_error(c), c.get("original", ""),
+                                  original=c.get("original", ""), corrected=c.get("corrected", "")))
+            add_weak(cards)
         if bad:
             import uuid
             if apply:
@@ -278,9 +434,16 @@ def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=Non
                     os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
             else:
                 ids = [f"preview-{uuid.uuid4()}" for _ in bad]
-            out["daily_rows"] = [correction_to_raw_row(c, i) for c, i in zip(bad, ids)]
+            if to_bad == weak_make.OLD:
+                out["daily_rows"] = [correction_to_raw_row(c, i) for c, i in zip(bad, ids)]
+            else:
+                # 添削結果の記録は今のまま。Web の DailyConversation に未出力で出ないよう「Anki出力済み」も書く
+                out["daily_mark_ids"] = list(ids)
         if not any(out.values()):
             raise ValueError("英文のカードを作れませんでした")
+    else:
+        # 単語・Tips を新しい型へ回す経路(表で選んだ時だけ)
+        add_weak([weak(to, f"{kind}: {text}\n文脈・メモ: {ctx or 'なし'}", text)])
     return out
 
 
@@ -376,6 +539,15 @@ def build_apkg(entries: list, col, out_path: str, day: str) -> dict:
                              guid=genanki.guid_for("mokan-tips", t["english"].strip().lower()))
                 for t in made.get("tips") or []]
         take(tips, "Tips", key)
+        if made.get("weak"):  # 03 の新しい型(母艦 弱点 v1)
+            import weak_make
+            take(weak_make.build_notes(made["weak"], []), "弱点", key)
+        if made.get("weak_skipped"):
+            per_row[key]["skipped"] = len(made["weak_skipped"])
+        if made.get("slips"):
+            per_row[key]["slips"] = len(made["slips"])
+        if made.get("done_records"):
+            per_row[key]["recorded"] = len(made["done_records"])
     if target.notes:
         genanki.Package(target).write_to_file(out_path)
     return counts, per_row
@@ -383,11 +555,15 @@ def build_apkg(entries: list, col, out_path: str, day: str) -> dict:
 
 def status_text(st: dict) -> str:
     when = f"{_dt.datetime.now():%Y-%m-%d %H:%M}"
+    # 大小・句読点だけの直し(K6)で作らなかった数・小さい直しを記録した数・「できた」記録の数(新しい型の時だけ付く)
+    skip = f"(大小・句読点だけの直しで作らない {st['skipped']})" if st.get("skipped") else ""
+    skip += f"(小さい直しを記録 {st['slips']})" if st.get("slips") else ""
+    skip += f"(できた記録 {st['recorded']})" if st.get("recorded") else ""
     if st["new"] and st["existing"]:
-        return f"済み {when} / ノート {st['new']}(前からある {st['existing']})"
+        return f"済み {when} / ノート {st['new']}(前からある {st['existing']}){skip}"
     if st["existing"]:
-        return f"済み(前からある) {when} / 前からあるノート {st['existing']}"
-    return f"済み {when} / ノート {st['new']}"
+        return f"済み(前からある) {when} / 前からあるノート {st['existing']}{skip}"
+    return f"済み {when} / ノート {st['new']}{skip}"
 
 
 def add_audio(apkg_in: str, apkg_out: str, cfg: dict) -> int:
@@ -404,7 +580,7 @@ def add_audio(apkg_in: str, apkg_out: str, cfg: dict) -> int:
         for nt in col.models.all():
             if not col.find_notes(f'note:"{nt["name"]}"'):
                 continue
-            idx = [i for i, f in enumerate(nt["flds"]) if f["name"] in TTS_FIELD_NAMES or TTS_FIELD_RE.match(f["name"])]
+            idx = [i for i, f in enumerate(nt["flds"]) if is_tts_field(f["name"])]
             if not idx:
                 continue
             transform = tts_core.default_source_transform(nt["name"], bool(cfg.get("exclude_japanese_sentences")))
@@ -471,12 +647,17 @@ def verify(col, before: dict, added: list, expect_notes: int, tag: str) -> list:
 def mark_done(entries: list, per_row: dict, state: dict, sheet, cfg: dict) -> None:
     """送れた後(または送る物が無い時)に、帳面とシートへ「済み」を書く。
     先に帳面へ「書くべき印」を残してから書く。シートへの書き込みで止まっても、次の回の
-    write_pending_marks が印だけ書き直す(見直し 22)。"""
+    write_pending_marks が印だけ書き直す(見直し 22)。
+    「記録だけ」の行き先の物(done_records)は、済みの前に記録へ書く(同じ id・文は二重に書かない = U1)。"""
+    for r, made in entries:
+        if made.get("done_records"):
+            write_done_records(made["done_records"], row_key(r))
     for r, made in entries:
         st = state[row_key(r)]
         st["done"] = True
         st["status_text"] = status_text(per_row.get(row_key(r), {"new": 0, "existing": 0}))
-        st["daily_pending"] = [d["id"] for d in made.get("daily_rows") or []]
+        # 新しい型で作った英文の誤りも、添削結果の行には「Anki出力済み」を書く(daily_mark_ids)
+        st["daily_pending"] = [d["id"] for d in made.get("daily_rows") or []] + list(made.get("daily_mark_ids") or [])
     save_state(state)
     write_pending_marks(state, sheet, cfg, {row_key(r): r["status"] for r, _ in entries})
 
@@ -663,6 +844,20 @@ def main() -> None:
             st.pop("append_started", None)
             if args.apply:
                 save_state(state)
+        bad_render = weak_render_error(st["made"])
+        if bad_render:
+            # 描けない中身(帳面に前の回の物が残っていた時など)。組み立てで全部が止まらないよう、この行だけ止める(見直し S1)
+            appended = bool(st["made"].get("daily_mark_ids") or st["made"].get("daily_rows"))
+            st.pop("made", None)
+            st["fails"] = MAX_FAILS
+            failed[k] = (f"{STOP_AFTER_APPEND}" if appended else "止め: 作った中身をカードに描けませんでした。この印を消すとやり直します。") \
+                + bad_render
+            failed[k] = failed[k][:300]
+            st["stop_text"] = failed[k]
+            common.log(f"  {r['kind']} 「{r['text'][:30]}」: {failed[k]}")
+            if args.apply:
+                save_state(state)
+            continue
         entries.append((r, st["made"]))
         common.log(f"  {r['kind']} 「{r['text'][:30]}」: 作りました")
 
