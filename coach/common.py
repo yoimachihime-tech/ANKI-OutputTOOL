@@ -150,3 +150,13 @@ def sync_media(col, auth, timeout_min: int = 90) -> None:
 def fail(msg: str) -> None:
     log("止まりました: " + msg)
     sys.exit(2)
+
+
+def row_deck(col, head: str):
+    """一番上の段のデッキのうち、名前が「head 」で始まる物の (id, 名前)。
+    00 の名前は毎朝の看板で変わるので、名前でなく行の番号で探す(1 つでなければ止まる)"""
+    hits = [(d.id, d.name) for d in col.decks.all_names_and_ids()
+            if "::" not in d.name and d.name.startswith(head + " ")]
+    if len(hits) != 1:
+        raise CoachStop(f"行 {head} のデッキが 1 つでない: {[n for _i, n in hits]}")
+    return hits[0]

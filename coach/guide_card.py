@@ -30,7 +30,8 @@ def guid() -> str:
     return genanki.guid_for("bokan-guide", "usage")
 
 
-def wanted(cfg: dict) -> list:
+def guide_link(cfg: dict) -> str:
+    """使い方のページのリンク(board.py の予定カードも使う)"""
     url = cfg.get("guide_url") or ""
     if not url.startswith("https://"):
         raise common.CoachStop("config.json に guide_url(https の使い方のページ)が無い")
@@ -39,14 +40,17 @@ def wanted(cfg: dict) -> list:
     prefix = {"chrome": "googlechromes://"}.get(cfg.get("guide_browser") or "")
     if prefix:
         url = prefix + url[len("https://"):]
+    return url
+
+
+def wanted(cfg: dict) -> list:
+    url = guide_link(cfg)
     return [html.escape(TITLE), html.escape(TODO), html.escape(url, quote=True), html.escape(LINK_TEXT), html.escape(PRESS)]
 
 
 def plan(col, cfg):
     """(did, 足すか, 書き換える欄 or None, 新規に戻すカード id の列)"""
-    did = col.decks.id_for_name(DECK)
-    if not did:
-        raise common.CoachStop(f"デッキが無い: {DECK}")
+    did, _name = common.row_deck(col, DECK[:2])  # 00 の名前は看板で毎朝変わる
     if not col.models.by_name(sig.MODEL):
         raise common.CoachStop(f"型が無い: {sig.MODEL}(make_signal_cards.py を先に)")
     fields = wanted(cfg)

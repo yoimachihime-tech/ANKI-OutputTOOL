@@ -28,15 +28,18 @@ def row_of(deck_name: str) -> str:
     return head if head.isdigit() and top[2:3] == " " else "その他"
 
 
-def count(col, today: dt.date | None = None) -> dict:
+def count(col, today: dt.date | None = None, span: int | None = None) -> dict:
+    """today までの span 日(既定 DAYS)を数える。span は呼ぶ時に読む(試しで DAYS を差し替えても効くように)"""
+    if span is None:
+        span = DAYS
     rollover = int(col.get_config("rollover", 4) or 4)
     now = dt.datetime.now()
     if today is None:
         today = (now - dt.timedelta(hours=rollover)).date()
-    start = dt.datetime.combine(today - dt.timedelta(days=DAYS - 1), dt.time(rollover))
+    start = dt.datetime.combine(today - dt.timedelta(days=span - 1), dt.time(rollover))
     names = {d.id: d.name for d in col.decks.all_names_and_ids()}
     days = {(today - dt.timedelta(days=i)).isoformat(): collections.defaultdict(lambda: [0, 0])
-            for i in range(DAYS)}
+            for i in range(span)}
     rows = col.db.all(
         "select r.id, r.time, c.did, c.odid from revlog r join cards c on c.id = r.cid "
         "where r.id >= ? and r.ease > 0",
@@ -67,7 +70,8 @@ def show(result: dict) -> None:
 
 
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout is not None:  # pythonw では画面が無い
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--col")
     args = ap.parse_args()
