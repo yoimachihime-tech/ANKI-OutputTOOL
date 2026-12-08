@@ -29,6 +29,8 @@ SETS = {
     # 朝 4:30・12:00:昨日の分が出そろってから、看板と予定カード(DESIGN.md の S2+S3)
     "朝": [
         ("予定と判断の答えを読む", ["publish.py", "--pull"], 10),  # カレンダーの印を看板より先に
+        # 1 回きり(済めば %LOCALAPPDATA%/AnkiCoach/move_shuujuku.done があり何もしない)。デッキの変更なので学ぶ前の朝に
+        ("習熟用を 02 へ移す(1 回きり)", ["move_shuujuku.py", "--apply"], 10),
         ("00 の看板と予定カード", ["board.py", "--apply"], 20),
         ("予定と判断を書く", ["publish.py", "--push"], 10),
     ],

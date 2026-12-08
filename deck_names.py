@@ -14,7 +14,9 @@ ROW = "03 すきま・自分の弱点"
 DECK_NAMES = {
     "word": f"{ROW}::単語",
     "grammar_multi": f"{ROW}::文法・用法",
-    "shuujuku": f"{ROW}::習熟用",
+    # 2026-12-08 夜: 習熟用は声に出す物なので 02 の行へ(Anki 側は coach/move_shuujuku.py が 12/9 4:30 に 1 回だけ移す。
+    # それより前に取り込みでこの名前ができても、台本がカードを移して元のプリセットを引き継ぐ)
+    "shuujuku": "02 昼・声に出す::習熟用",
     "daily": f"{ROW}::DailyConversation",
 }
 
