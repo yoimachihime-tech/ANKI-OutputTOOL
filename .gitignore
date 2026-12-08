@@ -65,3 +65,8 @@ temp/
 
 # Anki のコレクション丸ごとの書き出し(学習データ。公開リポジトリに入れない)
 *.colpkg
+
+# S6 物語:自動で作った週の JSON(<週>_<シリーズ>.json)と取り置き。弱点の語が入るので公開リポジトリに入れない
+# (今は %LOCALAPPDATA%\AnkiCoach\stories に置く。手で作った w01_*.json などはこれまでどおり入れる)
+coach/stories/2*.json
+coach/stories/_set_aside/

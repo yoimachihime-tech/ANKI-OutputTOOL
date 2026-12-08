@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import wave
@@ -21,9 +22,45 @@ import common  # noqa: E402
 import build_story_apkg as bs  # noqa: E402
 import story_make as sm  # noqa: E402
 import story_put as sp  # noqa: E402
+import tidy_cards  # noqa: E402
 
 FAILS = []
 W50_PATH = os.path.join(HERE, "stories", "w01_downstairs_cafe.json")
+DEFAULT_SAVE_DIR = sm.SAVE_DIR  # redirect の前の、本番の置き場
+MORNING = dt.time(4, 30)
+
+
+def at(d, t=MORNING):
+    return dt.datetime.combine(d, t)
+
+
+def morning(d, t=MORNING):
+    """朝の組の時刻(直す前の run_put は now を受けないので、その時は渡さない = 直す前の形でも先へ進める)"""
+    import inspect
+    return {"now": at(d, t)} if "now" in inspect.signature(sp.run_put).parameters else {}
+
+
+def safe(fn, *a, **k):
+    """直す前の形(引数が無い等)で落ちても、試験の NG として数えて先へ進む"""
+    try:
+        return fn(*a, **k)
+    except Exception as e:  # noqa: BLE001
+        return e
+
+
+def put_manual(week, suffix=None, decision=True):
+    """手で置いた JSON(Claude が coach/stories/ に置く物の代わり)と、判断が出た印"""
+    d = copy.deepcopy(w50())
+    d["week"] = week
+    if suffix:
+        for ep in d["episodes"]:
+            ep["listen"] = [[w, l + " " + suffix] for w, l in ep["listen"]]
+    sm.publish.write_json(os.path.join(sm.STORIES_DIR, f"manual_{week}.json"), d)
+    if decision:
+        st = sm.load_state()
+        sm.week_state(st, week)["decision_id"] = f"story-{week}-v1"
+        sm.save_state(st)
+    return d
 
 
 def ok(cond, name, info=""):
@@ -88,8 +125,9 @@ class FakeAI:
 
 def setup(work):
     sm.redirect(work)
-    sm.STORIES_DIR = sm.SAVE_DIR
+    sm.STORIES_DIR = os.path.join(work, "repo_stories")  # リポジトリの coach/stories/ の代わり(手で置く所)
     os.makedirs(sm.SAVE_DIR, exist_ok=True)
+    os.makedirs(sm.STORIES_DIR, exist_ok=True)
     common.LOG_PATH = os.path.join(work, "coach.log")
     bs.tts_wav = fake_wav
 
@@ -136,6 +174,7 @@ def gates():
 def make_col(work):
     """W50(位置 1〜4)を入れた作り物のコレクション"""
     from anki.collection import Collection
+    os.makedirs(work, exist_ok=True)
     path = os.path.join(work, "c.anki2")
     col = Collection(path)
     apkg = os.path.join(work, "w50.apkg")
@@ -208,7 +247,7 @@ def positions_and_flow(work):
         want = [5, 5, 6, 6, 7, 7, 8, 8] if head == "01" else [5, 6, 7, 8]
         ok(w51 == want and not (set(w51) & old), f"行 {head} の位置がぶつからない", (w51, sorted(old)))
     col.close(downgrade=False)
-    sp.run_put(dt.date(2026, 12, 14), "朝", apply=True, col_path=colp, rules=r)
+    sp.run_put(dt.date(2026, 12, 14), "朝", apply=True, col_path=colp, rules=r, **morning(dt.date(2026, 12, 14)))
     col = Collection(colp)
     ok(col.card_count() - n01 == 12, "月曜の朝はもう入れてあるので何もしない")
     col.close(downgrade=False)
@@ -216,20 +255,21 @@ def positions_and_flow(work):
     # W52(2 週目):手で置いた JSON を使う。日曜を逃し、月曜の朝に入れる
     d52 = copy.deepcopy(w50())
     d52["week"] = "2026-W52"
-    sm.publish.write_json(os.path.join(sm.SAVE_DIR, "manual_w52.json"), d52)
+    sm.publish.write_json(os.path.join(sm.STORIES_DIR, "manual_w52.json"), d52)
     ai = FakeAI([])
     sm.run_make(dt.date(2026, 12, 16), apply=True, call=ai, col_path=colp, rules=r)
     ok(ai.n == 0 and "story-2026-W52-v1" in [d["id"] for d in decisions()], "手で置いた JSON は AI 無しで判断まで")
     answer("story-2026-W52-v1", "入れる")
-    sp.run_put(dt.date(2026, 12, 21), "朝", apply=True, col_path=colp, rules=r)
+    sp.run_put(dt.date(2026, 12, 21), "朝", apply=True, col_path=colp, rules=r, **morning(dt.date(2026, 12, 21)))
     ok(bool(sm.load_state()["weeks"]["2026-W52"].get("put_at")), "日曜を逃したら月曜の朝に入れる")
-    sp.run_put(dt.date(2026, 12, 22), "朝", apply=True, col_path=colp, rules=r)  # 火曜の朝は入れる日でない
+    sp.run_put(dt.date(2026, 12, 22), "朝", apply=True, col_path=colp, rules=r,
+               **morning(dt.date(2026, 12, 22)))  # 火曜の朝は入れる日でない
 
     # W53(3 週目):答えが無くても入れる / W54:「止める」で入れない
     for wk, mon, choice in (("2026-W53", dt.date(2026, 12, 28), None), ("2027-W01", dt.date(2027, 1, 4), "止める")):
         d = copy.deepcopy(w50())
         d["week"] = wk
-        sm.publish.write_json(os.path.join(sm.SAVE_DIR, f"manual_{wk}.json"), d)
+        sm.publish.write_json(os.path.join(sm.STORIES_DIR, f"manual_{wk}.json"), d)
         sm.run_make(mon - dt.timedelta(days=5), apply=True, call=FakeAI([]), col_path=colp, rules=r)
         dec = [x for x in decisions() if x["id"] == f"story-{wk}-v1"]
         ok(dec and dec[0]["choices"] == r["判断の選択肢"]["そのほかの週"], f"{wk} は 3 週目からの選択肢")
@@ -246,7 +286,17 @@ def positions_and_flow(work):
     ws = sm.load_state()["weeks"]["2027-W01"]
     ok(ws["version"] == 2 and ai.n == 1 and "story-2027-W01-v2" in [d["id"] for d in decisions()],
        "作り直すで版が進み、作り直して新しい判断", ws)
-    ok(os.path.isdir(os.path.join(sm.SAVE_DIR, "_set_aside")), "古い JSON は脇へ")
+    ok(os.path.isdir(os.path.join(sm.SAVE_DIR, "_set_aside"))
+       and not os.path.exists(os.path.join(sm.STORIES_DIR, "_set_aside")),
+       "[②] 古い JSON は脇へ = リポジトリの外の置き場(手で置いた物も)")
+    # [15] 作り直した版は、3 週目以降でも「入れる」の答えを待つ(その晩は入れない)
+    v2 = [x for x in decisions() if x["id"] == "story-2027-W01-v2"]
+    ok(v2 and v2[0]["choices"] == r["判断の選択肢"]["はいを待つ週"], "[15] 作り直した版の判断は「入れる」を待つ選択肢")
+    sp.run_put(dt.date(2027, 1, 3), "夜", apply=True, col_path=colp, rules=r)
+    ok(not sm.load_state()["weeks"]["2027-W01"].get("put_at"), "[15] 作り直した版は 3 週目以降でも答えが無いと入れない")
+    answer("story-2027-W01-v2", "入れる")
+    sp.run_put(dt.date(2027, 1, 3), "夜", apply=True, col_path=colp, rules=r)
+    ok(bool(sm.load_state()["weeks"]["2027-W01"].get("put_at")), "[15] 「入れる」の答えで入れる")
     ok(any(os.path.basename(p).startswith("2027-W01_downstairs_cafe") for p, _d in sm.load_stories().values()),
        "保存の名前は .apkg と同じ作り(é → e)", [os.path.basename(p) for p, _d in sm.load_stories().values()])
 
@@ -276,10 +326,193 @@ def positions_and_flow(work):
     d["week"] = "2027-W03"
     for ep in d["episodes"]:
         ep["listen"] = [[w, l + " Right."] for w, l in ep["listen"]]  # 取ってない音声にする
-    sm.publish.write_json(os.path.join(sm.SAVE_DIR, "manual_w03.json"), d)
+    sm.publish.write_json(os.path.join(sm.STORIES_DIR, "manual_w03.json"), d)
     sm.run_make(dt.date(2027, 1, 13), apply=True, call=FakeAI([]), col_path=colp, rules=r2)
     ok(not sm.load_state()["weeks"]["2027-W03"].get("built")
        and any(x["id"] == "story-2027-W03-limit-tts" for x in decisions()), "音声の上限で止まり知らせる")
+
+
+def storage():
+    print("[②] 置き場")
+    data = os.path.normcase(os.path.abspath(common.DATA_DIR))
+    save = os.path.normcase(os.path.abspath(DEFAULT_SAVE_DIR))
+    ok(save.startswith(data) and not save.startswith(os.path.normcase(os.path.dirname(HERE))),
+       "作った物語の置き場は %LOCALAPPDATA%\\AnkiCoach の下(リポジトリの外)", DEFAULT_SAVE_DIR)
+    repo = os.path.dirname(HERE)
+
+    def ignored(rel):
+        return subprocess.run(["git", "-C", repo, "check-ignore", "-q", "--no-index", rel]).returncode == 0
+    ok(ignored("coach/stories/2026-W51_downstairs_cafe.json") and ignored("coach/stories/_set_aside/v1_x.json"),
+       ".gitignore: coach/stories/ の 2*.json と _set_aside/ は入れない")
+    ok(not ignored("coach/stories/w01_downstairs_cafe.json"), ".gitignore: 手で作った W50 の JSON は入れる")
+
+
+def counts_saved(work):
+    print("[13][14] AI の回数・音声の字数はすぐ保存")
+    r = sm.load_rules()
+
+    class DiskAI(FakeAI):
+        """呼ばれた時に、保存された回数を読む。1 回目は予備のモデルへの切り替えを起こす"""
+        def __init__(self):
+            super().__init__([])
+            self.disk = []
+
+        def __call__(self, prompt, schema):
+            self.disk.append(sm.publish.read_json(sm.STATE_PATH, {}).get("weeks", {}).get("2027-W05", {}).get("ai_calls"))
+            hook = getattr(sm, "EXTRA_CALL", None)
+            if self.n == 0 and hook:
+                hook()
+            return super().__call__(prompt, schema)
+
+    ai = DiskAI()
+    sm.run_make(dt.date(2027, 1, 27), apply=True, call=ai, col_path=os.path.join(work, "none.anki2"), rules=r)
+    ws = sm.load_state()["weeks"]["2027-W05"]
+    ok(ai.disk[:1] == [1], "[13] AI を呼ぶ前に回数を保存してある", ai.disk)
+    ok(ws["ai_calls"] == 4, "[13] 予備のモデルへの切り替えも 1 回と数える(3 回 + 1)", ws["ai_calls"])
+
+    d = put_manual("2027-W06", "Indeed.", decision=False)
+    fresh = []
+
+    def failing(text, voice, cfg):
+        if not os.path.exists(bs.cache_path(text, voice, cfg)):
+            fresh.append(text)
+            if len(fresh) == 3:
+                raise RuntimeError("音声が途中で止まった(試し)")
+        return fake_wav(text, voice, cfg)
+
+    bs.tts_wav = failing
+    try:
+        safe(sm.run_make, dt.date(2027, 2, 3), apply=True, call=FakeAI([]), col_path=os.path.join(work, "none.anki2"),
+             rules=r)
+    finally:
+        bs.tts_wav = fake_wav
+    want = len(fresh[0]) + len(fresh[1])
+    got = sm.load_state()["weeks"].get("2027-W06", {}).get("tts_chars", 0)
+    ok(got == want, "[14] 音声の字数は 1 文作るごとに足して保存(途中で止まっても残る)", (got, want))
+
+
+def col_trial_no_write(work):
+    print("[12] --col の試しは story_state.json を書かない")
+    colp = make_col(os.path.join(work, "trial"))
+    put_manual("2027-W07")
+    real_state = sm.STATE_PATH
+    before = open(real_state, "rb").read()
+    old = sys.argv
+    try:
+        sys.argv = ["story_put.py", "--col", colp, "--apply", "--today", "2027-02-14", "--set", "夜"]
+        rc = safe(sp.main)
+    finally:
+        sys.argv = old
+    ok(rc == 0 and open(real_state, "rb").read() == before, "[12] --data-dir が無ければ本物の状態を書かない", rc)
+    d = os.path.join(work, "dd")
+    os.makedirs(d)
+    shutil.copy2(sm.STATE_PATH, os.path.join(d, "story_state.json"))
+    rc = safe(sp.main, ["--col", colp, "--apply", "--today", "2027-02-14", "--set", "夜", "--data-dir", d])
+    dd = sm.publish.read_json(os.path.join(d, "story_state.json"), {})
+    ok(rc == 0 and open(real_state, "rb").read() == before
+       and bool(dd.get("weeks", {}).get("2027-W07", {}).get("put_at")),
+       "[12] --data-dir を渡した時はその場所に書く", rc)
+    # main が置き場を差し替えたので戻す
+    sm.redirect(work)
+
+
+def morning_guard(work):
+    print("[16] 朝の組は 4:30 だけ・学んだ後は入れない")
+    r = sm.load_rules()
+    colp = make_col(os.path.join(work, "morning"))
+    put_manual("2027-W08")
+    mon = dt.date(2027, 2, 22)
+    safe(sp.run_put, mon, "朝", apply=True, col_path=colp, rules=r, **morning(mon, dt.time(12, 0)))
+    ok(not sm.load_state()["weeks"]["2027-W08"].get("put_at"), "[16] 12:00 の朝の組では入れない")
+    from anki.collection import Collection
+    col = Collection(colp)
+    cid = col.db.scalar("select id from cards limit 1")
+    ms = int(dt.datetime.combine(mon, dt.time(4, 10)).timestamp() * 1000)
+    col.db.execute("insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) "
+                   "values (?, ?, -1, 3, 1, 0, 2500, 1000, 0)", ms, cid)
+    col.close(downgrade=False)
+    safe(sp.run_put, mon, "朝", apply=True, col_path=colp, rules=r, **morning(mon))
+    ok(not sm.load_state()["weeks"]["2027-W08"].get("put_at"), "[16] 今日もう学んでいたら朝でも入れない")
+    col = Collection(colp)
+    col.db.execute("delete from revlog where id = ?", ms)
+    col.close(downgrade=False)
+    safe(sp.run_put, mon, "朝", apply=True, col_path=colp, rules=r, **morning(mon))
+    ok(bool(sm.load_state()["weeks"]["2027-W08"].get("put_at")), "[16] 4:30 で学ぶ前なら入れる")
+
+
+def real_path(work):
+    print("[10][11] 本物の流れ(同期は偽物):落ちたら写しへ戻す・同期の後に送っていない行が残れば止める")
+    r = sm.load_rules()
+    wr = os.path.join(work, "real")
+    os.makedirs(wr)
+    colp = make_col(wr)
+    saved = {k: getattr(common, k) for k in ("COL_PATH", "BACKUP_DIR", "load_auth", "sync", "sync_media")}
+    orig_put, orig_restore = sp.put_into, tidy_cards.restore
+    restored = []
+    mode = {"sync": "ok"}
+
+    imported = []
+
+    def fake_sync(col, auth, **k):
+        if mode["sync"] == "raise" and imported:
+            raise RuntimeError("同期が切れた(試し)")
+        if mode["sync"] == "ok":
+            for t in ("notes", "cards", "decks", "notetypes", "graves"):
+                col.db.execute(f"update {t} set usn = 0 where usn = -1")
+        return col, "NORMAL_SYNC"
+
+    def cards():
+        from anki.collection import Collection
+        c = Collection(colp)
+        try:
+            return c.card_count()
+        finally:
+            c.close(downgrade=False)
+
+    def boom(col, data, rules, out):
+        orig_put(col, data, rules, out)
+        raise RuntimeError("取り込みの後に落ちた(試し)")
+
+    def full_mark(col, data, rules, out):
+        return dict(orig_put(col, data, rules, out), 全同期の印が進んだ=True)
+
+    def marked(col, data, rules, out):
+        imported.append(1)
+        return orig_put(col, data, rules, out)
+
+    common.COL_PATH, common.BACKUP_DIR = colp, os.path.join(wr, "backup")
+    common.load_auth = lambda: "auth"
+    common.sync, common.sync_media = fake_sync, (lambda col, auth, **k: None)
+    tidy_cards.restore = lambda dst: (restored.append(dst), orig_restore(dst))
+    sun = dt.date(2027, 2, 28)
+    put_manual("2027-W09")
+    try:
+        mode["sync"] = "ok"
+        sm_ok = cards()
+        for name, put, sync_mode, kind in (("取り込みの後に落ちた", boom, "ok", "[10]"),
+                                           ("全同期の印が進んだ", full_mark, "ok", "[11]"),
+                                           ("同期が切れた", marked, "raise", "[10]")):
+            mode["sync"] = sync_mode
+            imported.clear()
+            sp.put_into = put
+            n0, k0 = cards(), len(restored)
+            e = safe(sp.run_put, sun, "夜", apply=True, rules=r)
+            ok(isinstance(e, Exception) and cards() == n0 and len(restored) == k0 + 1
+               and not os.path.exists(colp + "-wal") and not sm.load_state()["weeks"]["2027-W09"].get("put_at"),
+               f"{kind} {name} → 写しへ戻す(tidy_cards.restore)・入れた印なし", (e, cards(), n0, restored))
+        sp.put_into = orig_put
+        mode["sync"] = "keep"  # 同期しても usn -1 が残る
+        e = safe(sp.run_put, sun, "夜", apply=True, rules=r)
+        ok(isinstance(e, common.CoachStop) and not sm.load_state()["weeks"]["2027-W09"].get("put_at"),
+           "[10] 同期の後に送っていない行が残れば止める・入れた印なし", e)
+        mode["sync"] = "ok"
+        e = safe(sp.run_put, sun, "夜", apply=True, rules=r)
+        ok(e == 0 and bool(sm.load_state()["weeks"]["2027-W09"].get("put_at")) and cards() > sm_ok,
+           "[10] 送り切れたら入れた印を付ける", e)
+    finally:
+        for k, v in saved.items():
+            setattr(common, k, v)
+        sp.put_into, tidy_cards.restore = orig_put, orig_restore
 
 
 def pythonw_guard(work):
@@ -301,9 +534,14 @@ def main():
     work = tempfile.mkdtemp(prefix="story_test_")
     try:
         setup(work)
-        gates()
-        positions_and_flow(work)
-        pythonw_guard(work)
+        for name, fn in (("関所", gates), ("置き場", storage), ("位置と流れ", lambda: positions_and_flow(work)),
+                         ("回数と字数", lambda: counts_saved(work)), ("--col", lambda: col_trial_no_write(work)),
+                         ("朝の組", lambda: morning_guard(work)), ("本物の流れ", lambda: real_path(work)),
+                         ("pythonw", lambda: pythonw_guard(work))):
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 — 1 つが落ちても残りを回す(落ちた物は NG に数える)
+                ok(False, f"{name} の試験が途中で落ちた", repr(e))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print(f"\n{'全部 OK' if not FAILS else f'NG {len(FAILS)} 件: {FAILS}'}")

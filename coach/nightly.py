@@ -22,6 +22,9 @@ SETS = {
         ("03 弱点の面を開ける", ["weak_open.py", "--apply"], 20),
         # 台本の中の時間の予算(weak_rules.json の time_budget_min = 15 分)で AI を止め、残りで音声・写し・同期
         ("03 忘れたカードの作り直し", ["weak_rebuild.py", "--apply"], 40),
+        # S6 物語の自動(DESIGN.md の S6)。作るのは水〜日の晩だけ・入れるのは日曜の晩(台本の中で曜日と答えを見る)
+        ("物語を作る", ["story_make.py", "--apply"], 30),
+        ("物語を入れる(日曜の夜)", ["story_put.py", "--apply", "--set", "夜"], 120),
         ("裏のボタンの基準の 1 行", ["button_rule.py", "--apply"], 20),
         ("今日の 1 本", ["today_pick.py", "--apply"], 20),
         # 使い方のカード(guide_card.py)は外した = そのノートは予定カードに作り替え、持ち主は朝の board.py(2026-12-08)
@@ -34,6 +37,8 @@ SETS = {
         ("習熟用を 02 へ移す(1 回きり)", ["move_shuujuku.py", "--apply"], 10),
         # 表 deck_limits.json との差だけを書く(デッキの設定の変更なので学ぶ前の朝に。S7 量の自動はこの表を書き換える)
         ("1 日の新規の上限(表 deck_limits.json)", ["deck_limits.py", "--apply"], 10),
+        # 日曜の晩に入れ損ねた時だけ、月曜の学ぶ前に(09:00 より後・学んだ後は台本の中で入れない)
+        ("物語を入れる(月曜の朝)", ["story_put.py", "--apply", "--set", "朝"], 120),
         ("00 の看板と予定カード", ["board.py", "--apply"], 20),
         ("予定と判断を書く", ["publish.py", "--push"], 10),
     ],

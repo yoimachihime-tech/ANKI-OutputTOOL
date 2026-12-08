@@ -1,9 +1,9 @@
 """S6 物語を作る段(決めは DESIGN.md の「S6 物語の自動」。数え方の値は表 story_rules.json)。
 
-作る曜日の夜に、次の週の JSON が stories/ にまだ無ければ AI に作らせる → 関所 → 落ちた話だけ作り直し →
-通ったら stories/ に保存 → 音声と .apkg を output/ に作る(位置は話の番号のまま。入れる晩に story_put.py が
-位置を振り直して作り直す)→ 予定と判断の画面に判断を 1 件。
-stories/ に手で置いた JSON(その週の week を持つ物)があれば、AI を呼ばずにそれを使う(逃げ道)。
+作る曜日の夜に、次の週の JSON がまだ無ければ AI に作らせる → 関所 → 落ちた話だけ作り直し →
+通ったら %LOCALAPPDATA%\\AnkiCoach\\stories に保存(公開のリポジトリに弱点の語を置かない)→ 音声と .apkg を
+output/ に作る(位置は話の番号のまま。入れる晩に story_put.py が位置を振り直して作り直す)→ 予定と判断の画面に判断を 1 件。
+coach/stories/ に手で置いた JSON(その週の week を持つ物)があれば、AI を呼ばずにそれを使う(逃げ道)。
 
 既定は下見(何も書かず、AI も呼ばない)。--apply で作る。
 """
@@ -14,6 +14,7 @@ import datetime as dt
 import glob
 import json
 import os
+import contextlib
 import re
 import shutil
 import sys
@@ -28,7 +29,8 @@ import publish  # noqa: E402
 
 RULES_PATH = bs.RULES_PATH
 STORIES_DIR = os.path.join(HERE, "stories")  # 読む所(手で置いた JSON も)
-SAVE_DIR = STORIES_DIR  # 作った JSON を置く所(見本・試験では別の場所)
+# 作った JSON・取り置き(_set_aside)を置く所 = 公開のリポジトリの外(物語には弱点の語が入る。見本・試験では別の場所)
+SAVE_DIR = os.path.join(common.DATA_DIR, "stories")
 OUTPUT_DIR = os.path.join(REPO, "output")
 PROMPT_PATH = os.path.join(HERE, "prompts", "story_week.txt")
 STATE_PATH = os.path.join(common.DATA_DIR, "story_state.json")
@@ -36,6 +38,9 @@ DECISIONS_PATH = publish.DECISIONS_PATH
 ANSWERS_PATH = publish.ANSWERS_PATH
 WEEKDAYS = "月火水木金土日"
 JA_RE = re.compile(r"[぀-ヿ㐀-鿿]")
+# 予備のモデルへ切り替えた時に AI の回数を 1 回足す所(generate の間だけ置く)。gemini_client の中の同じモデルへの
+# やり直し(1 回につき最大 2 回)は数えない(DESIGN.md の S6「AI の回数の数え方」)
+EXTRA_CALL = None
 
 
 def redirect(work: str) -> None:
@@ -290,12 +295,18 @@ def build_prompt(plan: dict, rules: dict, ep_numbers: list, n_total: int, words:
         weak_per_ep=rules["混ぜる語"]["1 話に何語まで"])
 
 
+def _on_fallback(a, b, r) -> None:
+    common.log(f"AI のモデルを {a} から {b} へ切り替えました({r}。AI の回数に 1 回足します)")
+    if EXTRA_CALL:
+        EXTRA_CALL()
+
+
 def default_call(prompt: str, schema: dict) -> str:
     import gemini_client as gc
     import tts_core
     cfg = tts_core.load_config()
     gc.FALLBACK_MODEL = cfg.get("gemini_fallback_model", gc.DEFAULT_FALLBACK_MODEL)
-    gc.ON_MODEL_FALLBACK = lambda a, b, r: common.log(f"AI のモデルを {a} から {b} へ切り替えました({r})")
+    gc.ON_MODEL_FALLBACK = _on_fallback
     return gc.call_gemini(prompt, cfg.get("gemini_api_key", ""), cfg.get("gemini_model") or "gemini-flash-latest",
                           timeout=180, response_schema=schema)
 
@@ -395,8 +406,25 @@ def draft_path(week: str) -> str:
     return os.path.join(os.path.dirname(STATE_PATH), f"story_draft_{week}.json")
 
 
-def generate(target: str, plan: dict, rules: dict, words: list, ws: dict, call, apply: bool) -> dict | None:
-    """AI に作らせ、関所を通った話を下書きに足す。全部そろえば 1 週の JSON を返す(そろわなければ None)"""
+def generate(target: str, plan: dict, rules: dict, words: list, ws: dict, call, apply: bool,
+             save=None) -> dict | None:
+    """AI に作らせ、関所を通った話を下書きに足す。全部そろえば 1 週の JSON を返す(そろわなければ None)。
+    AI の回数は呼ぶ前に足して save()(途中で止められても数え漏れない)。予備のモデルへの切り替えも 1 回と数える"""
+    global EXTRA_CALL
+    save = save or (lambda: None)
+
+    def extra():
+        ws["ai_calls"] += 1
+        save()
+
+    EXTRA_CALL = extra
+    try:
+        return _generate(target, plan, rules, words, ws, call, apply, save)
+    finally:
+        EXTRA_CALL = None
+
+
+def _generate(target, plan, rules, words, ws, call, apply, save):
     n_total = rules["1 週の話の数"]
     draft = publish.read_json(draft_path(target), None) if apply else None
     if not draft or draft.get("version") != ws["version"]:
@@ -424,6 +452,7 @@ def generate(target: str, plan: dict, rules: dict, words: list, ws: dict, call, 
         prompt = build_prompt(cur, rules, chunk, n_total, words)
         night_calls += 1
         ws["ai_calls"] += 1
+        save()
         try:
             raw = parse_answer(call(prompt, response_schema()))
         except ValueError as e:
@@ -506,14 +535,40 @@ def out_apkg(data: dict, suffix: str = "") -> str:
     return os.path.join(OUTPUT_DIR, base + suffix + ".apkg")
 
 
+def needs_yes(week: str, ws: dict, rules: dict) -> bool:
+    """「入れる」の答えを待つか。最初の数週と、「作り直す」の後の版(2 版目から。何週目でも)"""
+    return week_index(rules, week) < rules["はいを待つ週の数"] or ws.get("version", 1) > 1
+
+
+@contextlib.contextmanager
+def counting_tts(ws: dict, save):
+    """音声を 1 文作るごとに字数を足して保存する(途中で止まっても払った分が残る)。取ってある音声は数えない"""
+    orig = bs.tts_wav
+
+    def counted(text, voice, cfg):
+        fresh = not os.path.exists(bs.cache_path(text, voice, cfg))
+        wav = orig(text, voice, cfg)
+        if fresh:
+            ws["tts_chars"] += len(text)
+            save()
+        return wav
+
+    bs.tts_wav = counted
+    try:
+        yield
+    finally:
+        bs.tts_wav = orig
+
+
 def decision_for(week: str, data: dict, ws: dict, rules: dict) -> dict:
-    first_wait = week_index(rules, week) < rules["はいを待つ週の数"]
+    first_wait = needs_yes(week, ws, rules)
     ch = rules["判断の選択肢"]["はいを待つ週" if first_wait else "そのほかの週"]
     ep1 = data["episodes"][0]
     titles = " / ".join(ep["title"] for ep in data["episodes"])
     words = ", ".join(t[0] for ep in data["episodes"] for t in ep["target_words"])
     head = " ".join(f"{who}: {line}" for who, line in ep1["listen"][:3])
-    when = "「入れる」を押した時だけ、日曜の夜に入れます" if first_wait else \
+    when = ("作り直した版なので、" if ws.get("version", 1) > 1 else "") + \
+        "「入れる」を押した時だけ、日曜の夜に入れます(作ったその晩は入れません)" if first_wait else \
         "「止める」「作り直す」を押さなければ、日曜の夜に入れます"
     return {"id": f"story-{week}-v{ws['version']}", "asked_at": _now(),
             "question": f"{week} の物語「{data['series']}」({len(data['episodes'])} 話)を入れますか",
@@ -544,7 +599,7 @@ def run_make(today: dt.date, *, apply: bool, col=None, col_path: str = None, cal
         common.log(f"物語 {target}: 答えが「{ans}」なので作り直します")
         if apply:
             if target in stories:
-                aside = os.path.join(os.path.dirname(stories[target][0]), "_set_aside")
+                aside = os.path.join(SAVE_DIR, "_set_aside")  # 手で置いた物も、リポジトリの外へ
                 os.makedirs(aside, exist_ok=True)
                 shutil.move(stories[target][0], os.path.join(aside, f"v{ws['version']}_" +
                                                              os.path.basename(stories[target][0])))
@@ -564,7 +619,7 @@ def run_make(today: dt.date, *, apply: bool, col=None, col_path: str = None, cal
         common.log(f"物語 {target}: {'新しいシリーズ' if plan['new'] else plan['series'] + ' の続き'}・"
                    f"棚 {plan['shelf']}・混ぜる語の候補 {len(words)}")
         try:
-            data = generate(target, plan, rules, words, ws, call, apply)
+            data = generate(target, plan, rules, words, ws, call, apply, save=lambda: save_state(st))
         finally:
             save_state(st)
         if data is None:
@@ -591,8 +646,9 @@ def run_make(today: dt.date, *, apply: bool, col=None, col_path: str = None, cal
         if not apply:
             common.log(f"物語 {target}: 下見(音声 {ws.pop('_need')} 字を作って .apkg にします)")
             return 0
-        bs.build(data, out_apkg(data))
-        ws["tts_chars"] += ws.pop("_need")
+        ws.pop("_need", None)
+        with counting_tts(ws, lambda: save_state(st)):
+            bs.build(data, out_apkg(data))
         ws["built"] = _now()
         save_state(st)
     if not ws.get("decision_id") and apply:
