@@ -1,0 +1,118 @@
+"""新しい型の関所(設計書「03 の作り直し」K1〜K6)。面の中身(HTML にする前の dict)を見て、落ちる理由の一覧を返す。
+
+数の線は表 LIMITS だけに置く(判定で直す時もコードは直さない)。
+K3 の「AI に表だけ解かせて答えと合うか」は呼び出しが要るので、ここでは機械で決まる所(穴の語数・選択肢の中に答えが 1 つ)だけ。
+K5(音声は裏だけ)は型で守る(weak_type の表のテンプレに Say の欄が無い。試験で確かめる)。
+"""
+import difflib
+import re
+
+import weak_type as wt
+
+LIMITS = {
+    "front_chars": {"discriminate": 140, "blank": 120, "say": 160, "meaning": 120},  # K2
+    "blank_max_words": 3,  # K3
+    "small_fix_chars": 2,  # K6:元の文と直した文の違いがこの文字数以下ならカードにしない
+    "same_sentence_ratio": 0.85,  # K4:これ以上似た文は「同じ文」
+}
+WORD_RE = re.compile(r"[A-Za-z']+")
+
+
+def _words(text: str) -> list:
+    return [w.lower() for w in WORD_RE.findall(text)]
+
+
+def _leaks(answer: str, shown: str) -> list:
+    """答えの語(と変化形)が見える文字に出ているか。短い語(4 文字以下)はそのままの語、長い語は語幹で見る。"""
+    shown_words = _words(shown)
+    out = []
+    for w in _words(answer):
+        if len(w) <= 4:
+            hit = w in shown_words
+        else:
+            stem = w[:max(4, len(w) - 2)]
+            hit = any(s.startswith(stem) for s in shown_words)
+        if hit:
+            out.append(w)
+    return out
+
+
+def shown_front(face: dict) -> str:
+    """面の表に見える文字のうち、答えが出てはいけない所(選択肢と型は除く)。"""
+    f = face["form"]
+    if f == "discriminate":
+        return face["ja"] + " " + face["sentence"]
+    if f == "blank":
+        return face["ja"] + " " + wt.fill(face["sentence"], wt.hint_for(face["answer"]))
+    return ""  # say(型を見せて使う面)・meaning(英語の語が問い)は K1 の外
+
+
+def _front_len(face: dict) -> int:
+    f = face["form"]
+    if f == "discriminate":
+        return len(face["ja"]) + len(face["sentence"]) + sum(len(c) for c in face["choices"])
+    if f == "blank":
+        return len(face["ja"]) + len(face["sentence"])
+    if f == "say":
+        return len(face["pattern"]) + max(len(t) for t in face["topics"])
+    return len(face["word"]) + len(face["example"])
+
+
+def _sentences(face: dict) -> list:
+    f = face["form"]
+    if f in ("discriminate", "blank"):
+        return [wt.fill(face["sentence"], face["answer"])]
+    if f == "say":
+        return list(face["samples"])
+    return [face["example"]]
+
+
+def _similar(a: str, b: str) -> bool:
+    return difflib.SequenceMatcher(None, " ".join(_words(a)), " ".join(_words(b))).ratio() >= LIMITS["same_sentence_ratio"]
+
+
+def check_face(face: dict) -> list:
+    """1 つの面の関所(K1・K2・K3)。落ちる理由の一覧(空なら通る)。"""
+    why = []
+    if face["form"] in ("discriminate", "blank") and face["sentence"].count(wt.BLANK) != 1:
+        return [f"K3 文の穴({wt.BLANK})が 1 つでない"]  # 崩れた面はほかの関所を見ずに落とす
+    leaks = _leaks(face.get("answer", ""), shown_front(face)) if face["form"] in ("discriminate", "blank") else []
+    if leaks:
+        why.append(f"K1 表に答えの語が見える: {', '.join(leaks)}")
+    n = _front_len(face)
+    if n > LIMITS["front_chars"][face["form"]]:
+        why.append(f"K2 表が長い: {n} 字")
+    if face["form"] == "blank" and len(face["answer"].split()) > LIMITS["blank_max_words"]:
+        why.append(f"K3 穴が {len(face['answer'].split())} 語")
+    if face["form"] == "discriminate":
+        if [c.lower() for c in face["choices"]].count(face["answer"].lower()) != 1:
+            why.append("K3 選択肢の中に答えがちょうど 1 つでない")
+        if len({c.lower() for c in face["choices"]}) != len(face["choices"]):
+            why.append("K3 同じ選択肢が 2 つある")
+    return why
+
+
+def check_item(item: dict) -> dict:
+    """ノートの関所。{面の番号: [理由]}(通った面は入れない)と、ノート全体の理由(キー 0)。"""
+    out = {}
+    for n, face in enumerate(item["faces"], 1):
+        why = check_face(face)
+        if why:
+            out[n] = why
+    # K4 同じ文を 2 回使わない(面どうし・元の文と)
+    seen = []
+    origin = item.get("original", "")
+    for n, face in enumerate(item["faces"], 1):
+        for s in _sentences(face):
+            if origin and _similar(s, origin):
+                out.setdefault(n, []).append("K4 元の文と同じ文")
+            if any(_similar(s, t) for t in seen):
+                out.setdefault(n, []).append("K4 ほかの面と同じ文")
+            seen.append(s)
+    # K6 小さい直しはカードにしない(あなたの文だけ)
+    if item.get("original") and item.get("corrected"):
+        diff = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in
+                   difflib.SequenceMatcher(None, item["original"], item["corrected"]).get_opcodes() if op != "equal")
+        if diff <= LIMITS["small_fix_chars"]:
+            out.setdefault(0, []).append(f"K6 直しが {diff} 文字だけ")
+    return out

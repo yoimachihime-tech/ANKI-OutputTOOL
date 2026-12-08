@@ -79,7 +79,8 @@ BLANK = "___"
 
 def hint_for(answer: str) -> str:
     """答えの語ごとに頭文字+下線(turned away → t_____ a___)。"""
-    return " ".join(w[0] + "_" * max(len(w) - 1, 1) for w in answer.split())  # 下線の数 = 残りの文字数
+    # 下線の数 = 残りの文字数。1 文字の語(a・I)は頭文字が答えそのものなので下線だけ
+    return " ".join("_" if len(w) == 1 else w[0] + "_" * (len(w) - 1) for w in answer.split())
 
 
 def fill(sentence: str, text: str) -> str:
