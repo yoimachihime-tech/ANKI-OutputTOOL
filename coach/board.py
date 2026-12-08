@@ -270,6 +270,18 @@ def decision_lines() -> list:
     return out
 
 
+def link_lines(rules: dict, cfg: dict) -> list:
+    """予定カードの下の段のリンク(表 plan_rules.json の「リンク」= 1 行 1 つ。次のリンクも表に足すだけ)。
+    開くアプリは使い方のリンクと同じ(config の guide_browser)。https でない行は出さない"""
+    out = []
+    for r in rules.get("リンク") or []:
+        url, text = (r or {}).get("url") or "", (r or {}).get("文字") or ""
+        if url.startswith("https://") and text:
+            href = html.escape(guide_card.open_in(url, cfg), quote=True)
+            out.append(f'<a href="{href}">{html.escape(text)}</a>')
+    return out
+
+
 def card_fields(col, days: Days, today: dt.date, cfg: dict, extra: list = ()) -> list:
     rules = days.rules
     kinds = kinds_of(days, today)
@@ -319,7 +331,7 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict, extra: list = ()) ->
     foot += list(extra)  # 週の報告・2 週の提案(report.board_lines。報告の朝・提案の朝だけ)
     foot += knob_lines(today)
     foot += decision_lines()
-    body = "<br>".join(out) + "<hr>" + "<br>".join(html.escape(x) for x in foot)
+    body = "<br>".join(out) + "<hr>" + "<br>".join([html.escape(x) for x in foot] + link_lines(rules, cfg))
     title = f"{today.month}/{today.day}({WEEK[today.weekday()]}) {' ・ '.join(kinds)}"
     url = guide_card.guide_link(cfg)
     out = [html.escape(title), body, html.escape(url, quote=True), html.escape(LINK_TEXT), html.escape(PRESS)]

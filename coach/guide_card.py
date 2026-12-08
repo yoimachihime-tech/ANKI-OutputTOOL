@@ -35,6 +35,11 @@ def guide_link(cfg: dict) -> str:
     url = cfg.get("guide_url") or ""
     if not url.startswith("https://"):
         raise common.CoachStop("config.json に guide_url(https の使い方のページ)が無い")
+    return open_in(url, cfg)
+
+
+def open_in(url: str, cfg: dict) -> str:
+    """https のリンクを、config の guide_browser で選んだ iPhone のアプリで開く形に(予定カードのほかのリンクも使う)"""
     # iPhone では claude.ai のリンクが Claude のアプリで開く(2026-12-08 のユーザーの頼み = Chrome で開きたい)。
     # Chrome の iPhone 版は https:// を googlechromes:// に替えたリンクを Chrome で開く。開くアプリは config の guide_browser で選ぶ
     prefix = {"chrome": "googlechromes://"}.get(cfg.get("guide_browser") or "")

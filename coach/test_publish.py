@@ -179,6 +179,16 @@ def main() -> None:
         check("一覧が崩れても止まらず 1 行で知らせる", board.decision_lines() == ["判断の一覧が読めません(次の会話で Claude が直します)"])
         check("試験の記録は一時の場所へ", os.path.exists(common.LOG_PATH) and common.LOG_PATH.startswith(tmp))
 
+        # 6a. 予定カードのリンク(2026-12-09 の頼み「00 に判断を行うページへ飛ぶリンクがない」)
+        links = board.link_lines({"リンク": [{"文字": "予定と判断を開く ›", "url": "https://example.com/a?b=1&c=2"},
+                                           {"文字": "http は出さない", "url": "http://example.com/"}]},
+                                 {"guide_browser": "chrome"})
+        check("リンクは Chrome で開く形・& は書き換え・https でない行は出さない",
+              links == ['<a href="googlechromes://example.com/a?b=1&amp;c=2">予定と判断を開く ›</a>'])
+        real = board.link_lines(board.load_rules(), {})
+        check("本物の表に予定と判断の画面のリンクがある",
+              any("yoimachihime-tech.github.io/ANKI-OutputTOOL/" in x and "予定と判断" in x for x in real))
+
         # 6b. S7:decisions_auto.json(量の自動)も合わせて読む・答えが無いまま閉じた判断は出さない
         folder = os.path.dirname(publish.DECISIONS_PATH)
         publish.write_json(publish.DECISIONS_PATH, [{"id": "proposal-a"}, {"id": "proposal-b"}])

@@ -43,5 +43,9 @@
    ["", "03", "もっとやるなら +20 分:03 で先の復習 2 日"],
    ["", "", "{next_day} に回る分 {carry_n} 枚"]
   ]
- }
+ },
+ "_リンクの説明": "予定カードの下の段に出すリンク(board.py の link_lines)。1 行 1 つ = 文字と https の url。開くアプリは使い方のリンクと同じ(config の guide_browser)。2026-12-09 の頼み「00 に判断を行うページへ飛ぶリンクがない」",
+ "リンク": [
+  {"文字": "予定と判断を開く ›", "url": "https://yoimachihime-tech.github.io/ANKI-OutputTOOL/"}
+ ]
 }
