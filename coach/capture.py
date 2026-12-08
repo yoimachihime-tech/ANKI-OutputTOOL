@@ -276,34 +276,56 @@ def build_apkg(entries: list, col, out_path: str, day: str) -> dict:
     target = genanki.Deck(CAPTURE_DECK_ID, CAPTURE_DECK)
     tag = f"あなたが追加::{day}"
     counts = {}
+    per_row = {}
     shu_num = next_shuujuku_num(col)
     tmodel = tips_model()
 
-    def take(deck, label):
-        for note in deck.notes:
+    def exists(guid: str) -> bool:
+        return bool(col.db.scalar("select 1 from notes where guid = ?", guid))
+
+    def take(notes, label, key):
+        """前から Anki にある同じノート(同じ guid)は入れない(2026-12-08 のユーザーの決め:イ。
+        中身も学習の記録も触らず、シートに「済み(前からある)」と書く)。"""
+        st = per_row.setdefault(key, {"new": 0, "existing": 0})
+        for note in notes:
+            if exists(note.guid):
+                st["existing"] += 1
+                continue
             note.tags = list(note.tags or []) + [tag]
             target.add_note(note)
-        counts[label] = counts.get(label, 0) + len(deck.notes)
+            st["new"] += 1
+            counts[label] = counts.get(label, 0) + 1
 
-    for _row, made in entries:
+    for row, made in entries:
+        key = row_key(row)
+        per_row.setdefault(key, {"new": 0, "existing": 0})
         if made.get("word"):
-            take(card_def_builder.build_deck_from_def(card_defs.get_def("word"), made["word"]), "単語")
+            take(card_def_builder.build_deck_from_def(card_defs.get_def("word"), made["word"]).notes, "単語", key)
         if made.get("shuujuku"):
             items = [dict(i, source_key=tuple(i["source_key"])) for i in made["shuujuku"]]
-            take(build_shuujuku_v1.build_deck(items, start_num=shu_num), "習熟用")
+            take(build_shuujuku_v1.build_deck(items, start_num=shu_num).notes, "習熟用", key)
             shu_num += len(items)
         if made.get("grammar"):
-            take(grammar_multi_builder.build_deck(made["grammar"]), "文法")
+            take(grammar_multi_builder.build_deck(made["grammar"]).notes, "文法", key)
         if made.get("daily_rows"):
             deck, _ = deck_builder.build_deck_and_row_map(made["daily_rows"])
-            take(deck, "添削")
-        for t in made.get("tips") or []:
-            note = genanki.Note(model=tmodel, fields=[t["english"], t["memo"], t.get("source", "")],
-                                guid=genanki.guid_for("mokan-tips", t["english"].strip().lower()), tags=[tag])
-            target.add_note(note)
-            counts["Tips"] = counts.get("Tips", 0) + 1
-    genanki.Package(target).write_to_file(out_path)
-    return counts
+            take(deck.notes, "添削", key)
+        tips = [genanki.Note(model=tmodel, fields=[t["english"], t["memo"], t.get("source", "")],
+                             guid=genanki.guid_for("mokan-tips", t["english"].strip().lower()))
+                for t in made.get("tips") or []]
+        take(tips, "Tips", key)
+    if target.notes:
+        genanki.Package(target).write_to_file(out_path)
+    return counts, per_row
+
+
+def status_text(st: dict) -> str:
+    when = f"{_dt.datetime.now():%Y-%m-%d %H:%M}"
+    if st["new"] and st["existing"]:
+        return f"済み {when} / ノート {st['new']}(前からある {st['existing']})"
+    if st["existing"]:
+        return f"済み(前からある) {when} / 前からあるノート {st['existing']}"
+    return f"済み {when} / ノート {st['new']}"
 
 
 def add_audio(apkg_in: str, apkg_out: str, cfg: dict) -> int:
@@ -368,8 +390,8 @@ def verify(col, before: dict, added: list, expect_notes: int, tag: str) -> list:
         p.append(f"学習の記録 {before['revlog']} → {after['revlog']}")
     if after["scm"] != before["scm"]:
         p.append("全同期の印が進んだ")
-    if after["notes"] - before["notes"] > expect_notes:
-        p.append(f"ノートが見込み {expect_notes} より多く増えた({after['notes'] - before['notes']})")
+    if after["notes"] - before["notes"] != expect_notes:
+        p.append(f"増えたノート {after['notes'] - before['notes']} が見込み {expect_notes} と違う")
     if added:
         q = ",".join(map(str, added))
         did = col.decks.id_for_name(CAPTURE_DECK)
@@ -381,6 +403,23 @@ def verify(col, before: dict, added: list, expect_notes: int, tag: str) -> list:
         if untagged:
             p.append(f"札の無いノート {untagged}")
     return p
+
+
+def mark_done(entries: list, per_row: dict, state: dict, sheet, cfg: dict) -> None:
+    """送れた後(または送る物が無い時)に、帳面とシートへ「済み」を書く。"""
+    done_text = {}
+    daily_ids = []
+    for r, made in entries:
+        k = row_key(r)
+        state[k]["done"] = True
+        done_text[k] = status_text(per_row.get(k, {"new": 0, "existing": 0}))
+        daily_ids += [d["id"] for d in made.get("daily_rows") or []]
+    save_state(state)
+    sheet.write_status(done_text)
+    if daily_ids:
+        import sheets_writer
+        sheets_writer.mark_rows_as_exported(cfg["sheets_spreadsheet_id"], cfg.get("sheets_sheet_name", "添削結果"),
+                                            daily_ids, os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
 
 
 # ---------------------------------------------------------------------------
@@ -505,9 +544,17 @@ def main() -> None:
         if auth:
             col, _ = common.sync(col, auth)
         raw = os.path.join(work, "capture_raw.apkg")
-        counts = build_apkg(entries, col, raw, day)
+        counts, per_row = build_apkg(entries, col, raw, day)
         expect_notes = sum(counts.values())
-        common.log(f"組み立て: {counts}")
+        existing = sum(s["existing"] for s in per_row.values())
+        common.log(f"組み立て: {counts}(前からあるので入れない {existing})")
+        if not expect_notes:
+            # 全部が前からある物(イ)。取り込みも送りもせず、印だけ書く
+            if not args.apply:
+                common.log("下見だけです。新しいノートはありません(前からある物だけ)")
+                return
+            mark_done(entries, per_row, state, sheet, cfg)
+            return
         final = raw
         if not args.no_audio:
             final = os.path.join(work, "capture.apkg")
@@ -555,20 +602,7 @@ def main() -> None:
         pending = col.db.scalar("select count() from cards where usn = -1") + col.db.scalar("select count() from notes where usn = -1")
         if pending:
             raise common.CoachStop(f"送っていない行が {pending} 残った")
-        done_text = {}
-        daily_ids = []
-        for (r, made) in entries:
-            k = row_key(r)
-            state[k]["done"] = True
-            n = sum(len(made.get(x) or []) for x in ("word", "shuujuku", "grammar", "daily_rows", "tips"))
-            done_text[k] = f"済み {_dt.datetime.now():%Y-%m-%d %H:%M} / ノート {n}"
-            daily_ids += [d["id"] for d in made.get("daily_rows") or []]
-        save_state(state)
-        sheet.write_status(done_text)
-        if daily_ids:
-            import sheets_writer
-            sheets_writer.mark_rows_as_exported(cfg["sheets_spreadsheet_id"], cfg.get("sheets_sheet_name", "添削結果"),
-                                                daily_ids, os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
+        mark_done(entries, per_row, state, sheet, cfg)
         common.log(f"AnkiWeb へ送りました({len(entries)} 行)。iPhone で同期すると 03 の先頭に出ます。")
     except common.CoachStop as e:
         common.fail(str(e))
