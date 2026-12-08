@@ -1,0 +1,26 @@
+{
+  "_説明": "03 の弱点の型の段と上がる決まり、作り直しの決まり(設計書「03 の作り直し」)。値は判定で直す(コードは直さない)。",
+  "open": {
+    "2": {"from_face": 1, "min_stability_days": 7, "last_ease_min": 3},
+    "3": {"from_face": 2, "min_stability_days": 21, "max_lapses": 0}
+  },
+  "_面4": "面 4 は予備なので決まりを置かない(置かなければ開けない)。",
+  "today_pattern": {"face": 3, "streak_good": 2, "tag": "母艦::今日の型の候補"},
+  "rebuild": {
+    "min_lapses": 3,
+    "weak_opened_min_lapses": 2,
+    "max_per_day": 2,
+    "max_fails": 3,
+    "tag_old": "母艦::作り直し済み",
+    "tag_new": "母艦::作り直し",
+    "sources": {
+      "Grammar Multi (文法・複数出題形式)": {"kind": "文法の取り違え", "fields": ["Question", "Choices", "Answer", "Why"]},
+      "Grammar (文法・用法 v2)": {"kind": "文法の取り違え", "fields": ["Question", "Choices", "Answer", "Why"]},
+      "Grammar DailyConversation (日次英作文添削 v1)": {"kind": "あなたの英文の誤り", "fields": ["Question", "Answer", "Why"], "corrected": "Answer"},
+      "Basic++": {"kind": "文法の取り違え", "fields": ["Front", "Back"]},
+      "Vocab (単語 v1)": {"kind": "表現", "fields": ["Word", "Meaning", "Example", "Note"]},
+      "ATSU方式 (音読用・TTS対応)": {"kind": "表現", "fields": ["I1PatternEN", "I1PatternJP", "I1Ex1EN", "I1Tip"]},
+      "母艦 弱点 v1": {"kind": "同じ", "fields": ["Key", "Why", "Detail", "F1Back", "F1Say"]}
+    }
+  }
+}
