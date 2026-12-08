@@ -70,6 +70,9 @@ def backup(col, label: str):
     dst = os.path.join(BACKUP_DIR, f"collection_{label}_{_dt.datetime.now():%Y%m%d_%H%M%S}.anki2")
     col.close(downgrade=False)
     shutil.copy2(COL_PATH, dst)
+    # copy2 は元の時刻を写す = 長く書いていないコレクションの写しは「昔に作った」に見え、次の間引きで真っ先に
+    # 消される。時刻を今にする(見直しの一覧 8)
+    os.utime(dst, None)
     # 間引きは作った時刻の順で古い物から(2026-12-08 の見直し:名前順だと label ごとにまとまり、
     # 名前が前に来る写し(before_capture など)が作った直後に消され、戻せなくなる穴があった)。
     # 今作った写しは決して消さない。

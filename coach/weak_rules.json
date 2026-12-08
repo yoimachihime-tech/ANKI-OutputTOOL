@@ -17,6 +17,10 @@
     "weak_opened_min_lapses": 2,
     "max_per_day": 8,
     "max_fails": 3,
+    "_time_budget_min": "AI で作る段の時間の予算(分。台本の始まりから数える)。夜の上限(nightly の 30 分)より短く、残りで音声・書き込み・同期をする。越えたら残りは次の晩(作れた分は 1 件ごとに帳面へ)。",
+    "time_budget_min": 15,
+    "_made_keep_days": "作ったのに書く・送るで落ちた中身(帳面の取り置き)を使う期限(日)。過ぎた物・候補から外れたノートの物は消し、使う前には試しに描く。",
+    "made_keep_days": 14,
     "tag_old": "母艦::作り直し済み",
     "tag_new": "母艦::作り直し",
     "sources": {

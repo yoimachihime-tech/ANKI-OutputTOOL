@@ -1389,9 +1389,304 @@ def t_scripts_sync():
     guard("I・O・M・J 作り直し", i_rebuild)
 
 
+# ---------------------------------------------------------------------------
+# 見直しの一覧の 10 件(2026-12-08 夜、cfef587 の置く前の見直し)。直す前は落ち、直した後に通る
+# ---------------------------------------------------------------------------
+def t_r1():
+    print("--- R1 作り直し: 1 件ごとに帳面へ・時間の予算を越えたら残りは次の晩")
+    rules = wo.load_rules()
+    ok("R1 表に時間の予算(分)があり、夜の上限 30 分より短い",
+       0 < rules["rebuild"].get("time_budget_min", 0) < 30, str(rules["rebuild"].get("time_budget_min")))
+
+    def a():
+        import time as _t
+        col = rebuild_col("r1_a.anki2")
+        try:
+            for i, nid in enumerate(sorted(col.db.list("select id from notes"))):
+                set_card(col, nid, 0, stab=2, lapses=3 + i)
+            cands = wr.candidates(col, rules, {})
+            saves = []
+            made = wr.make_items(col, cands, rules, CFG, {}, call=Script(), table=TABLE,
+                                 save=lambda s_: saves.append(sum(1 for v in s_.values() if v.get("made"))))
+            ok("R1 1 件作るたびに帳面を書く(作れた数が 1・2・3 と増える)", len(made) == 3 and saves[:3] == [1, 2, 3], str(saves))
+            st2, s2 = {}, Script()
+            made2 = wr.make_items(col, cands, rules, CFG, st2, call=s2, table=TABLE, deadline=lambda: 0.0)
+            ok("R1 予算を越えていれば AI を呼ばずに抜ける(残りは次の晩・失敗に数えない)",
+               made2 == [] and not s2.prompts and not any(v.get("fails") for v in st2.values()), str(st2))
+            box = {"d": _t.monotonic() + 3600}
+            s3 = Script()
+
+            def call(prompt, api_key, model, response_schema=None):
+                if not wm.is_solve_schema(response_schema):
+                    box["d"] = 0.0  # 1 件目を作っている間に予算を使い切った形
+                return s3(prompt, api_key, model, response_schema)
+            st3 = {}
+            made3 = wr.make_items(col, cands, rules, CFG, st3, call=call, table=TABLE, deadline=lambda: box["d"])
+            ok("R1 途中で予算を越えたら、作れた分は残して抜ける", len(made3) == 1
+               and sum(1 for v in st3.values() if v.get("made")) == 1, f"{len(made3)}")
+        finally:
+            col.close()
+    guard("R1 帳面と予算", a)
+
+
+def t_r2():
+    print("--- R2・R9 作り直しの取り置き: 使う前に描く・期限・候補外は消す・組めなければ捨てる")
+    import datetime as dt
+    rules = wo.load_rules()
+    ok("R2 表に取り置きの期限(日)がある", rules["rebuild"].get("made_keep_days", 0) > 0)
+
+    def a():
+        col = rebuild_col("r2_a.anki2")
+        try:
+            for i, nid in enumerate(sorted(col.db.list("select id from notes"))):
+                set_card(col, nid, 0, stab=2, lapses=3 + i)
+            cands = wr.candidates(col, rules, {})[:1]
+            st = {}
+            wr.make_items(col, cands, rules, CFG, st, call=Script(), table=TABLE)
+            g = cands[0]["guid"]
+            ok("R2 作った時刻(made_at)を帳面に付ける", bool(st[g].get("made_at")), str(st[g].keys()))
+            # R9 描き直せない取り置き(選択肢に無い答え)は使わず、AI で作り直す
+            broken = copy.deepcopy(st)
+            for f in broken[g]["made"]["faces"]:
+                if f["form"] == "discriminate":
+                    f["answer"] = "選択肢に無い答え"
+            bad_item = copy.deepcopy(broken[g]["made"])  # make_items が帳面を書き換える前に控える
+            s = Script()
+            made = wr.make_items(col, cands, rules, CFG, broken, call=s, table=TABLE)
+            ok("R9 描けない取り置きは捨てて作り直す(AI を 1 回呼ぶ・できた物は描ける)",
+               len(s.prompts) == 1 and len(made) == 1 and wt.note_fields(made[0][1]), f"{len(s.prompts)}")
+            old = copy.deepcopy(st)
+            old[g]["made_at"] = (dt.datetime.now() - dt.timedelta(days=rules["rebuild"]["made_keep_days"] + 1)).isoformat()
+            s = Script()
+            wr.make_items(col, cands, rules, CFG, old, call=s, table=TABLE)
+            ok("R2 期限の過ぎた取り置きは使わない(AI を呼び直す)", len(s.prompts) == 1, f"{len(s.prompts)}")
+            fresh = copy.deepcopy(st)
+            s = Script()
+            wr.make_items(col, cands, rules, CFG, fresh, call=s, table=TABLE)
+            ok("R2 期限の内の描ける取り置きは使う(AI を呼ばない)", not s.prompts)
+            pr = {g: copy.deepcopy(st[g]), "ghost": copy.deepcopy(st[g])}
+            n = wr.prune_made(pr, {g}, rules)
+            ok("R2 候補から外れたノートの取り置きは帳面から消す", n == 1 and "made" not in pr["ghost"] and "made" in pr[g])
+            # R2 build_apkg が落ちたら、組めない取り置きを捨てて止める
+            stb = {g: {"made": bad_item, "made_at": st[g]["made_at"]}}
+            stopped = False
+            try:
+                wr.build_apkg_safe([(cands[0], bad_item)], rules, os.path.join(TMP, "r2.apkg"), stb)
+            except common.CoachStop:
+                stopped = True
+            ok("R2 .apkg を組めなければ止めて、その取り置きを帳面から消す", stopped and "made" not in stb[g], str(stb[g].keys()))
+        finally:
+            col.close()
+    guard("R2 取り置き", a)
+
+    def b():
+        from anki.collection import Collection
+
+        def build(col):
+            import_notes(col, "03 すきま・自分の弱点::文法・用法", gm_notes("r2", 1))
+            for nid in col.db.list("select id from notes"):
+                set_card(col, nid, 0, stab=2, lapses=3)
+        make_real_col(build)
+        col = Collection(common.COL_PATH)
+        g = col.db.scalar("select guid from notes")
+        col.close()
+        wr.save_state({"ghost": {"made": {"guid": "x"}, "made_at": dt.datetime.now().isoformat()}})
+        saved_call = wm._default_call
+        wm._default_call = Script()
+        try:
+            code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"))
+        finally:
+            wm._default_call = saved_call
+        st = wr.load_state()
+        ok("R2 本物の台本で、候補から外れた取り置きが消える", code in (0, None) and "made" not in st.get("ghost", {})
+           and "made" not in st.get(g, {}), f"code {code} {st}")
+    guard("R2 台本で消す", b)
+
+
+def t_r3():
+    print("--- R3・R9 答えが空でも旗は効く・R4 空の返事は判定なし・R5 記号は見せた数で、本文で比べる・R10 数の 1 行")
+    disc = dict(GOOD["discriminate"], form="discriminate", choices=["objected", "opposed", "opposed to"])
+
+    def r3():
+        got = wm.judge_solved(disc, {"answer": "", "two_correct": True, "two_correct_reason": "A と B"})
+        ok("R9 答えが空で正解 2 つの旗あり = 落とす", bool(got) and got[0].startswith("K3 正解になりうる"), str(got))
+        got = wm.judge_solved(dict(GOOD["blank"], form="blank"), {"answer": "", "mismatch": True, "mismatch_reason": "人"})
+        ok("R9 答えが空で訳の食い違いの旗あり = 落とす", bool(got) and got[0].startswith("K3 日本語訳と英文"), str(got))
+        ok("R3 答えが空で旗も無い = 判定なし(None)", wm.judge_solved(disc, {"answer": "", "two_correct": False}) is None)
+    guard("R3 旗", r3)
+
+    def r4():
+        def empty(*a, **k):
+            raise gc.GeminiClientError("Gemini の返事が空でした(安全の止め)")
+        fs = [("discriminate", disc), ("blank", dict(GOOD["blank"], form="blank"))]
+        probs, unj, called = wm.solve_problems(fs, [0, 1], empty, "k", "m", TABLE)
+        ok("R4 K3 の空の返事・安全の止め(GeminiClientError)は判定なし", probs == {} and unj == [0, 1] and called)
+        s = Script(k3=[lambda sc: (_ for _ in ()).throw(gc.GeminiClientError("空"))])
+        it = mk(s)
+        ok("R4 作る途中の K3 で空の返事でも、そのノートは作れる", len(it["faces"]) == 3
+           and it["k3"]["unjudged"] == ["discriminate", "blank"])
+
+        def call_err(*a, **k):
+            raise gc.GeminiCallError("上限")
+        try:
+            wm.solve_problems(fs, [0, 1], call_err, "k", "m", TABLE)
+            ok("R4 呼ぶ段の失敗(GeminiCallError)はそのまま投げる", False)
+        except gc.GeminiCallError:
+            ok("R4 呼ぶ段の失敗(GeminiCallError)はそのまま投げる", True)
+    guard("R4 空の返事", r4)
+
+    def r5():
+        five = dict(GOOD["discriminate"], form="discriminate", choices=["a1", "b2", "c3", "d4", "opposed"], answer="opposed")
+        ok("R5 選択肢が 5 つなら記号 E まで読む", wm.judge_solved(five, {"answer": "E"}) == [],
+           str(wm.judge_solved(five, {"answer": "E"})))
+        ok("R5 「(E) 本文」の記号も外す", wm.judge_solved(five, {"answer": "(E) opposed"}) == [])
+        three = dict(disc)
+        got = wm.judge_solved(three, {"answer": "D"})
+        ok("R5 見せていない記号(3 つで D)は選択肢に読まない = 違う答え", bool(got) and "K3 AI の答え「D」" in got[0], str(got))
+        ok("R5 本文(answer_text)があれば本文で比べる(記号が食い違っても)",
+           wm.judge_solved(disc, {"answer": "A", "answer_text": "opposed"}) == [])
+        got = wm.judge_solved(disc, {"answer": "B", "answer_text": "objected"})
+        ok("R5 本文が違えば落とす(記号は正解の位置でも)", bool(got) and "objected" in got[0], str(got))
+        sch = wm.solve_schema(["discriminate"])["properties"]["faces"]["properties"]["discriminate"]
+        ok("R5 K3 の答えの形に answer_text(必須)", "answer_text" in sch["properties"] and "answer_text" in sch["required"])
+        p = open(os.path.join(HERE, "prompts", "weak_solve.txt"), encoding="utf-8").read()
+        ok("R5 K3 の頼みの文に answer_text の書き方", "answer_text" in p)
+    guard("R5 記号と本文", r5)
+
+    def r10():
+        wm.reset_stats()
+        s = Script(k3=["これは JSON ではない"])
+        mk(s)
+        dup = dict(GOOD["blank"], sentence="Many fans were ___ at the gate.", ja="多くのファンが入り口で断られた。",
+                   answer="opposed")
+        mk(Script(lambda sc: good_answer(sc, blank=dup)), kind="あなたの英文の誤り")
+        line = wm.stats_line("試し")
+        ok("R10 関所の数の 1 行: 件数・判定なし・K4 の作り直し・種類ごと(あなたの英文の誤り)",
+           "AI で作った 2 件" in line and "判定なし 2" in line and "K4 作り直し 1 面" in line
+           and "あなたの英文の誤り 1 件: 作り直し 1 面" in line, line)
+        wm.reset_stats()
+        ok("R10 何も作らなければ 1 行を出さない", wm.stats_line("試し") == "")
+        src = open(os.path.join(HERE, "capture.py"), encoding="utf-8").read()
+        ok("R10 取り込みが毎晩 1 行を書く", 'stats_line("取り込み")' in src)
+
+        def build(col):
+            import_notes(col, "03 すきま・自分の弱点::文法・用法", gm_notes("r10", 1))
+            for nid in col.db.list("select id from notes"):
+                set_card(col, nid, 0, stab=2, lapses=3)
+        if os.path.exists(wr.STATE_PATH):
+            os.remove(wr.STATE_PATH)
+        make_real_col(build)
+        saved_call = wm._default_call
+        wm._default_call = Script()
+        logs = []
+        try:
+            run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"), logs)
+        finally:
+            wm._default_call = saved_call
+        ok("R10 作り直しの台本が 1 行を書く", sum(1 for m in logs if m.startswith("関所の数(作り直し)")) == 1,
+           " / ".join(logs[-5:]))
+    guard("R10 数", r10)
+
+
+def t_r6():
+    print("--- R6・R7 新規の先頭: 本物のスケジューラで先頭に出る・フィルターデッキの新規は家での位置(odue)で比べる")
+    rules = wo.load_rules()
+    deck = "03 すきま・自分の弱点::文法・用法"
+
+    def setup(name):
+        col = rebuild_col(name)
+        import_notes(col, deck, gm_notes(name[:4] + "n", 3))  # ほかの新規カード
+        home = col.decks.id_for_name(deck)
+        nids = sorted(col.db.list("select id from notes"))[:3]
+        for i, nid in enumerate(nids):
+            set_card(col, nid, 0, stab=2, lapses=3 + i)
+        return col, home
+
+    def rebuild(col, name):
+        cands = wr.candidates(col, rules, {})
+        made = wr.make_items(col, cands, rules, CFG, {}, call=Script(), table=TABLE)
+        apkg = os.path.join(TMP, name + ".apkg")
+        wr.build_apkg(made, rules, apkg)
+        before = wr.totals(col)
+        w = wr.write(col, made, apkg, rules, "2026-12-08")
+        new = [col.db.scalar("select c.id from cards c join notes n on n.id = c.nid where n.guid = ?", it["guid"])
+               for _c, it in made]
+        return new, wr.check(col, before, made, w, rules)
+
+    def queued(col, did, n):
+        col.decks.select(did)
+        q = col.sched.get_queued_cards(fetch_limit=n)
+        return [c.card.id for c in q.cards]
+
+    def a():
+        col, home = setup("r6_a.anki2")
+        try:
+            new, probs = rebuild(col, "r6_a")
+            got = queued(col, home, len(new) + 2)
+            ok("R7 本物のスケジューラで、作り直したカードが家のデッキの先頭に(候補の順)", probs == [] and got[:len(new)] == new,
+               f"{probs} {got} {new}")
+        finally:
+            col.close()
+    guard("R7 スケジューラ", a)
+
+    def b():
+        col, home = setup("r6_b.anki2")
+        try:
+            others = col.db.list("select id from cards where type = 0 and did = ? order by due", home)
+            low = col.db.scalar("select min(due) from cards where type = 0 and did = ?", home)
+            fid = col.decks.new_filtered("03 すきま・自分の弱点::フィルター r6")
+            fc = others[-1]
+            # フィルターデッキの中の新規:家での位置(odue)は一番前・フィルターの中の due は大きい
+            col.db.execute("update cards set odid = did, did = ?, odue = ?, due = ? where id = ?", fid, low - 20, 999999, fc)
+            new, probs = rebuild(col, "r6_b")
+            odue = col.db.scalar("select odue from cards where id = ?", fc)
+            dues = [col.db.scalar("select due from cards where id = ?", c) for c in new]
+            ok("R6 フィルターデッキの新規があっても、家での位置(odue)より前に置く", probs == [] and max(dues) < odue,
+               f"{probs} {dues} odue {odue}")
+            col.sched.empty_filtered_deck(fid)
+            got = queued(col, home, len(new) + 3)
+            ok("R7 フィルターデッキを空にして家へ戻っても、作り直したカードが先頭(本物のスケジューラ)", got[:len(new)] == new,
+               f"{got} {new} back {fc}")
+        finally:
+            col.close()
+    guard("R6・R7 フィルターデッキ", b)
+
+
+def t_r8():
+    print("--- R8 書く前の写しは作った時刻(今)を持ち、間引きで作った直後の写しを消さない")
+    import time as _t
+
+    def a():
+        make_real_col(lambda col: None)
+        old = _t.time() - 30 * 86400
+        os.utime(common.COL_PATH, (old, old))  # 長く書いていないコレクション(写すと時刻が昔になる)
+        if os.path.isdir(common.BACKUP_DIR):
+            shutil.rmtree(common.BACKUP_DIR)
+        os.makedirs(common.BACKUP_DIR)
+        for i in range(common.MAX_BACKUPS - 1):  # ほかの写し(数日前)で一杯にしておく
+            p = os.path.join(common.BACKUP_DIR, f"collection_x_{i:03d}.anki2")
+            open(p, "wb").close()
+            t = _t.time() - 86400 * 3 + i
+            os.utime(p, (t, t))
+        from anki.collection import Collection
+        col = Collection(common.COL_PATH)
+        os.utime(common.COL_PATH, (old, old))
+        col, first = common.backup(col, "r8a")
+        ok("R8 写しの時刻は今(元のファイルの昔の時刻ではない)", abs(os.path.getmtime(first) - _t.time()) < 120,
+           f"{os.path.getmtime(first) - _t.time():.0f} 秒")
+        os.utime(common.COL_PATH, (old, old))
+        _t.sleep(1.1)
+        col, second = common.backup(col, "r8b")
+        col.close()
+        ok("R8 次の写しを作っても、作った直後の写しは消えない(古い物から消す)", os.path.exists(first) and os.path.exists(second)
+           and len([p for p in os.listdir(common.BACKUP_DIR) if p.endswith(".anki2")]) == common.MAX_BACKUPS)
+    guard("R8 写し", a)
+
+
 def main():
     for t in (t_table, t_tts_fields, t_make_item, t_capture, t_open_rules, t_small_col, t_scripts_guard,
-              t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes, t_k3, t_j, t_k, t_l, t_b_g, t_e, t_scripts_sync):
+              t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes, t_k3, t_j, t_k, t_l, t_b_g, t_e, t_scripts_sync,
+              t_r1, t_r2, t_r3, t_r6, t_r8):
         t()
     print("全部 OK" if not BAD else f"NG {BAD}")
     shutil.rmtree(TMP, ignore_errors=True)

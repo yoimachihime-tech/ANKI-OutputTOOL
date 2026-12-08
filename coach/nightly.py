@@ -20,7 +20,8 @@ SETS = {
         ("取り込み(フォーム → カード)", ["capture.py", "--apply"], 180),
         # 03 弱点 v1(DESIGN.md の「03 弱点」)。新しいカードにも裏の基準の 1 行が付くよう、その段より前に
         ("03 弱点の面を開ける", ["weak_open.py", "--apply"], 20),
-        ("03 忘れたカードの作り直し", ["weak_rebuild.py", "--apply"], 30),
+        # 台本の中の時間の予算(weak_rules.json の time_budget_min = 15 分)で AI を止め、残りで音声・写し・同期
+        ("03 忘れたカードの作り直し", ["weak_rebuild.py", "--apply"], 40),
         ("裏のボタンの基準の 1 行", ["button_rule.py", "--apply"], 20),
         ("今日の 1 本", ["today_pick.py", "--apply"], 20),
         # 使い方のカード(guide_card.py)は外した = そのノートは予定カードに作り替え、持ち主は朝の board.py(2026-12-08)

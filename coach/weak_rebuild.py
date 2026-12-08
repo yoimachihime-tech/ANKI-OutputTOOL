@@ -144,25 +144,98 @@ def new_guid(old_guid: str) -> str:
     return genanki.guid_for(GUID_PREFIX, old_guid)
 
 
-def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=None, table=None) -> list:
+def drop_made(st: dict) -> None:
+    st.pop("made", None)
+    st.pop("made_at", None)
+
+
+def made_expired(st: dict, rules: dict, now=None) -> bool:
+    """取り置き(made)が表の made_keep_days より古い(作った時刻が無い・読めない物も古い扱い)。"""
+    days = float(rules["rebuild"].get("made_keep_days", 14))
+    try:
+        at = _dt.datetime.fromisoformat(st.get("made_at") or "")
+    except (TypeError, ValueError):
+        return True
+    return ((now or _dt.datetime.now()) - at).total_seconds() > days * 86400
+
+
+def made_problem(st: dict, old_guid: str, rules: dict, now=None) -> str:
+    """取り置きを使えない理由(空 = 使える)。使う前に試しに描く(見直しの一覧 2)。"""
+    made = st.get("made")
+    if not isinstance(made, dict) or made.get("guid") != new_guid(old_guid):
+        return "形が違う"
+    if made_expired(st, rules, now):
+        return f"{rules['rebuild'].get('made_keep_days', 14)} 日より古い"
+    try:
+        wt.note_fields(made)
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError) as e:
+        return f"カードに描けない: {e}"
+    return ""
+
+
+def prune_made(state: dict, keep_guids, rules: dict, now=None) -> int:
+    """候補から外れたノート・期限の過ぎた取り置きを帳面から消す。消した数(見直しの一覧 2)。"""
+    n = 0
+    for g, st in state.items():
+        if isinstance(st, dict) and "made" in st and (g not in keep_guids or made_expired(st, rules, now)):
+            drop_made(st)
+            n += 1
+    return n
+
+
+def build_apkg_safe(made: list, rules: dict, out_path: str, state: dict) -> int:
+    """build_apkg が落ちたら、組めない取り置きを帳面から消して止める(次の晩に同じ所で落ちない。見直しの一覧 2)。"""
+    try:
+        return build_apkg(made, rules, out_path)
+    except Exception as e:  # noqa: BLE001
+        bad = []
+        for c, item in made:
+            try:
+                weak_make.build_notes([item], [rules["rebuild"]["tag_new"]])
+            except Exception:  # noqa: BLE001
+                bad.append(c)
+        for c in bad or [c for c, _i in made]:
+            drop_made(state.get(c["guid"], {}))
+        raise common.CoachStop(f"作り直しの .apkg を組めませんでした(取り置き {len(bad) or len(made)} 件を捨てました): {e}")
+
+
+def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=None, table=None,
+               save=None, deadline=None) -> list:
     """候補ごとに AI で中身を作る。[(候補, item)]。作れなかった候補は帳面の数を 1 つ進めて飛ばす。
-    呼ぶ段の失敗(上限・回線)はそこで止めて残りも呼ばない(数えない)。"""
+    呼ぶ段の失敗(上限・回線)はそこで止めて残りも呼ばない(数えない)。
+    save(state) があれば 1 件ごとに帳面を書く(夜の上限で打ち切られても作れた分を失わない。見直しの一覧 1)。
+    deadline() が time.monotonic() の締め切りを返し、越えたら AI を呼ばずに抜ける(残りは次の晩。数えない)。"""
+    import time
     import capture
     table = table or weak_make.load_table()
     key, model = cfg.get("gemini_api_key", ""), cfg.get("gemini_model") or "gemini-flash-latest"
     out = []
+
+    def keep():
+        if save:
+            save(state)
     for c in picks:
         s = source_of(col, c, rules)
         st = state.setdefault(c["guid"], {})
         if s["kind"] not in table["kinds"]:
             common.log(f"  作り直し: ノート {c['nid']} の種類「{s['kind']}」が kinds.json に無いので飛ばします")
             continue
-        cached = st.get("made")
-        if isinstance(cached, dict) and cached.get("guid") == new_guid(c["guid"]):
-            # 前の晩に作ったのに、書く・送るで落ちた中身(帳面)。AI を呼び直さずに使う(見直し M)
-            out.append((c, cached))
-            common.log(f"  作り直し: ノート {c['nid']} は前の晩に作った中身を使います(AI を呼ばない)")
-            continue
+        if "made" in st:
+            bad = made_problem(st, c["guid"], rules)
+            if bad:
+                # 描けない・古い取り置きは捨てて作り直す(使えば毎晩同じ所で落ちる。見直しの一覧 2)
+                drop_made(st)
+                keep()
+                common.log(f"  作り直し: ノート {c['nid']} の取り置きを捨てます({bad})")
+            else:
+                # 前の晩に作ったのに、書く・送るで落ちた中身(帳面)。AI を呼び直さずに使う(見直し M)
+                out.append((c, st["made"]))
+                common.log(f"  作り直し: ノート {c['nid']} は前の晩に作った中身を使います(AI を呼ばない)")
+                continue
+        if deadline is not None and time.monotonic() >= deadline():
+            common.log(f"  作り直し: 時間の予算({rules['rebuild'].get('time_budget_min')} 分)を越えたので、"
+                       f"残り {len(picks) - picks.index(c)} ノートは次の晩に回します")
+            break
         try:
             item = weak_make.make_item(s["kind"], s["material"], key, model, guid_src=c["guid"],
                                        source=f"作り直し({c['model']}・忘れ {c['lapses']} 回)",
@@ -176,14 +249,18 @@ def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=No
             st["fails"] = st.get("fails", 0) + 1
             st["last_error"] = str(e)[:200]
             common.log(f"  作り直し: ノート {c['nid']} を作れませんでした({st['fails']} 回目): {str(e)[:120]}")
+            keep()
             continue
         if item.get("skip"):
             st["fails"] = rules["rebuild"].get("max_fails", 3)  # 小さい直し = 作り直さない(もう候補にしない)
             st["last_error"] = item["skip"]
             common.log(f"  作り直し: ノート {c['nid']} は {item['skip']} なので作りません")
+            keep()
             continue
         item["guid"] = new_guid(c["guid"])
         st["made"] = item  # 書く・送るで落ちても、次の晩は呼び直さない(送れたら消す。見直し M)
+        st["made_at"] = _dt.datetime.now().isoformat(timespec="seconds")  # 期限(表 made_keep_days)で消す
+        keep()  # 1 件ごとに書く(夜の上限 30 分で打ち切られても、作れた分は次の晩に使える。見直しの一覧 1)
         out.append((c, item))
         dropped = f"・外した面 {[d[0] for d in item['dropped']]}" if item["dropped"] else ""
         common.log(f"  作り直し: ノート {c['nid']}({c['model']}・忘れ {c['lapses']})→「{item['key']}」"
@@ -278,6 +355,8 @@ def main() -> None:
     ap.add_argument("--no-audio", action="store_true", help="試し用: 音声を付けない")
     ap.add_argument("--today", help="試し用: この日として数える(YYYY-MM-DD。--col の時だけ)")
     args = ap.parse_args()
+    import time
+    started = time.monotonic()  # 時間の予算は台本の始まり(同期の前)から数える(夜の上限は台本全体に掛かるため)
     if args.today and not args.col:
         common.fail("--today は写し(--col)の時だけ")
     import tts_core
@@ -300,6 +379,11 @@ def main() -> None:
             col, _ = common.sync(col, auth)
         day = day or anki_day(col)
         picks, n_all, done = pick(col, rules, state, day)
+        if not args.col and args.apply:
+            gone = prune_made(state, {c["guid"] for c in candidates(col, rules, state)}, rules)
+            if gone:
+                common.log(f"  作り直し: 候補から外れた・古い取り置き {gone} 件を帳面から消しました")
+                save_state(state)
         common.log(f"03 の作り直し: 候補 {n_all} ノート・今日もう {done}・今夜 {len(picks)}"
                    f"(1 日 {rules['rebuild']['max_per_day']} まで)")
         for c in picks:
@@ -318,18 +402,30 @@ def main() -> None:
             if not tts_core.tts_api_key_for_voice(voice, cfg):
                 # 音声のキーが無いと、AI で作った後に音声の段で止まる = AI を呼ぶ前に止める(見直し M)
                 raise common.CoachStop("音声の API キーがありません(config.json)。AI を呼ぶ前に止めました")
+        budget = float(rules["rebuild"].get("time_budget_min", 15)) * 60
+        weak_make.reset_stats()
         try:
-            made = make_items(col, picks, rules, cfg, state, table=table)
+            made = make_items(col, picks, rules, cfg, state, table=table,
+                              save=None if args.col else save_state,
+                              deadline=lambda: started + budget)
         except weak_make.SetupError as e:
             if not args.col:
                 save_state(state)
             raise common.CoachStop(str(e))
+        finally:
+            stats = weak_make.stats_line("作り直し")  # 関所の数を毎晩 1 行(見直しの一覧 10)
+            if stats:
+                common.log(stats)
         if not args.col:
             save_state(state)
         if not made:
             return
         raw = os.path.join(work, "rebuild_raw.apkg")
-        build_apkg(made, rules, raw)
+        try:
+            build_apkg_safe(made, rules, raw, state)
+        finally:
+            if not args.col:
+                save_state(state)
         final = raw
         if not args.no_audio:
             import capture

@@ -128,8 +128,9 @@ def place_first(col, cids: list) -> int:
     moved = 0
     for did in dict.fromkeys(home[c] for c in cids if c in home):
         mine = [c for c in cids if home.get(c) == did]
-        low = col.db.scalar(f"select min(due) from cards where type = 0 and (case when odid then odid else did end) = ? "
-                            f"and id not in ({q})", did)
+        # 家のデッキでの並びの値で比べる(フィルターデッキに入っている新規は odue が家での位置。見直しの一覧 6)
+        low = col.db.scalar(f"select min(case when odid then odue else due end) from cards where type = 0 "
+                            f"and (case when odid then odid else did end) = ? and id not in ({q})", did)
         if low is None:
             continue  # ほかに新規が無い = もう先頭
         for i, cid in enumerate(mine):

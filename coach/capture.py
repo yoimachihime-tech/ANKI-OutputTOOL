@@ -819,6 +819,7 @@ def main() -> None:
         return
     entries = []
     call_stop = ""
+    weak_make.reset_stats()
     for k, r in todo:
         st = state.setdefault(k, {})
         if not st.get("made"):
@@ -881,6 +882,9 @@ def main() -> None:
             continue
         entries.append((r, st["made"]))
         common.log(f"  {r['kind']} 「{r['text'][:30]}」: 作りました")
+    stats = weak_make.stats_line("取り込み")  # 関所の数を毎晩 1 行(K4・種類ごとの作り直しと外した数。見直しの一覧 10)
+    if stats:
+        common.log(stats)
 
     if args.apply and failed and sheet:
         try:

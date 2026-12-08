@@ -31,7 +31,7 @@ FORM_SCHEMAS = {
 MIN_LIST = {"choices": 2, "topics": 1, "samples": 1, "checks": 1}
 BOOL = {"type": "BOOLEAN"}
 # K3 の答えの形(面ごと)。AI に表だけを解かせる(2026-12-08 夜)
-SOLVE_FACE = {"answer": S, "two_correct": BOOL, "two_correct_reason": S, "mismatch": BOOL, "mismatch_reason": S}
+SOLVE_FACE = {"answer": S, "answer_text": S, "two_correct": BOOL, "two_correct_reason": S, "mismatch": BOOL, "mismatch_reason": S}
 
 
 class SetupError(ValueError):
@@ -231,22 +231,38 @@ def solve_text(face: dict) -> str:
     raise ValueError(f"K3 で解けない面の形: {f}")
 
 
-CHOICE_MARK_RE = re.compile(r"^\s*\(?[A-Da-d]\)\s*")
-CHOICE_LETTER_RE = re.compile(r"\s*\(?([A-Da-d])\)?\.?\s*")
+def read_choice(face: dict, got: str) -> str:
+    """K3 の答えの文字を、見せた選択肢の本文に読む。記号(A・(C) など)は見せた選択肢の数の分だけ読む
+    (選択肢が 5 つなら E まで。見直しの一覧 5)。記号が選択肢の本文と同じ(a など)なら本文のまま。"""
+    if face["form"] != "discriminate":
+        return got
+    choices = face["choices"]
+    letters = "".join(chr(65 + i) for i in range(min(len(choices), 26)))
+    if not letters:
+        return got
+    cls = f"[{letters}{letters.lower()}]"
+    letter = re.fullmatch(rf"\s*\(?({cls})\)?\.?\s*", got)
+    if letter and got.strip().lower() not in [c.lower() for c in choices]:
+        return choices[ord(letter.group(1).upper()) - 65]  # 記号だけで答えた = 見せた並びの選択肢
+    return re.sub(rf"^\s*\(?{cls}\)\s*", "", got)  # 「(A) 本文」の記号を外す
 
 
 def judge_solved(face: dict, r) -> list:
-    """K3 の 1 つの面の答え → 落ちる理由(空なら通る)。答えが無ければ None(判定できず)。"""
+    """K3 の 1 つの面の答え → 落ちる理由(空なら通る)。答えが無く旗も立っていなければ None(判定できず)。
+    答えは本文(answer_text)で比べ、無ければ answer(記号でもよい)を見せた選択肢で読む(見直しの一覧 5)。
+    答えが空でも、正解が 2 つ・訳の食い違いの旗は効かせる(見直しの一覧 3)。"""
     import weak_gates as g
-    if not isinstance(r, dict) or not _clean(r.get("answer")):
+    if not isinstance(r, dict):
         return None
-    got = _clean(r["answer"])
-    letter = CHOICE_LETTER_RE.fullmatch(got)
-    if face["form"] == "discriminate" and letter and got.lower() not in [c.lower() for c in face["choices"]] \
-            and ord(letter.group(1).upper()) - 65 < len(face["choices"]):
-        got = face["choices"][ord(letter.group(1).upper()) - 65]  # 記号だけで答えた(A・(C) など)= 見せた並びの選択肢
-    else:
-        got = CHOICE_MARK_RE.sub("", got)
+    flags = []
+    if face["form"] == "discriminate" and r.get("two_correct") is True:
+        flags.append(f"K3 正解になりうる選択肢が 2 つ以上: {_clean(r.get('two_correct_reason'))}")
+    if r.get("mismatch") is True:
+        flags.append(f"K3 日本語訳と英文の食い違い: {_clean(r.get('mismatch_reason'))}")
+    raw = _clean(r.get("answer_text")) or _clean(r.get("answer"))
+    if not raw:
+        return flags or None
+    got = read_choice(face, raw)
     why = []
     want_w, got_w = g.WORD_RE.findall(face["answer"].lower()), g.WORD_RE.findall(got.lower())
     if face["form"] == "blank" and len(got_w) == len(want_w) and all(
@@ -254,11 +270,7 @@ def judge_solved(face: dict, r) -> list:
         got_w = want_w  # 頭文字を除いた下線の所だけで答えた(c_______ → ommutes)= 同じ答え
     if got_w != want_w:
         why.append(f"K3 AI の答え「{got}」が正解「{face['answer']}」と違う")
-    if face["form"] == "discriminate" and r.get("two_correct") is True:
-        why.append(f"K3 正解になりうる選択肢が 2 つ以上: {_clean(r.get('two_correct_reason'))}")
-    if r.get("mismatch") is True:
-        why.append(f"K3 日本語訳と英文の食い違い: {_clean(r.get('mismatch_reason'))}")
-    return why
+    return why + flags
 
 
 def solve_problems(faces: list, positions, call, api_key: str, model: str, table: dict) -> tuple:
@@ -274,8 +286,12 @@ def solve_problems(faces: list, positions, call, api_key: str, model: str, table
     text = _prompt(os.path.join(HERE, spec["prompt"]), faces="\n\n".join(solve_text(faces[i][1]) for i in todo))
     try:
         raw = _parse(call(text, api_key, model, response_schema=solve_schema(forms)))
-    except ValueError:
-        return {}, list(todo), True  # 答えが読めない = 落とさない(判定できず)
+    except Exception as e:  # noqa: BLE001
+        import gemini_client as gc
+        if isinstance(e, ValueError) or (isinstance(e, gc.GeminiClientError) and not isinstance(e, gc.GeminiCallError)):
+            # 答えが読めない・空の返事・安全の止め = 落とさない(判定できず。見直しの一覧 4)
+            return {}, list(todo), True
+        raise  # 呼ぶ段の失敗(上限・回線)はそのまま
     got = raw.get("faces") if isinstance(raw.get("faces"), dict) else {}
     probs, unjudged = {}, []
     for i in todo:
@@ -294,6 +310,45 @@ def small_fix(original: str, corrected: str) -> str:
         return ""
     r = g.check_item({"faces": [], "original": original, "corrected": corrected}).get(0)
     return r[0] if r else ""
+
+
+# 今夜の関所の数(台本ごとに 1 行で coach.log へ。K4 の当て方・「あなたの英文の誤り」を緩めるかは数を見て決める。
+# 見直しの一覧 3・10)。値は台本 1 回の間だけ(reset_stats で 0 に)
+# 種類ごと(あなたの英文の誤り など。種類の名前は表から来るので、新しい種類もコードを直さずに数える)
+STATS = {}
+
+
+def reset_stats() -> None:
+    STATS.clear()
+    STATS.update(items=0, k3_fail=0, k3_dropped=0, k3_unjudged=0, k4_redo=0, k4_dropped=0, kinds={})
+
+
+reset_stats()
+
+
+def _count(kind, first_probs, redone, dropped, k3_log, k3_bad, all_failed) -> None:
+    STATS["items"] += 1
+    STATS["k3_fail"] += len(k3_log.get("fails", []))
+    STATS["k3_dropped"] += len(k3_bad)
+    STATS["k3_unjudged"] += len(k3_log.get("unjudged", []))
+    STATS["k4_redo"] += sum(1 for rs in first_probs.values() if any(str(r).startswith("K4") for r in rs))
+    STATS["k4_dropped"] += sum(1 for _f, rs in dropped if any(str(r).startswith("K4") for r in rs))
+    k = STATS["kinds"].setdefault(kind, {"items": 0, "redo": 0, "dropped": 0, "all_failed": 0})
+    k["items"] += 1
+    k["redo"] += len(redone)
+    k["dropped"] += len(dropped)
+    k["all_failed"] += bool(all_failed)
+
+
+def stats_line(label: str) -> str:
+    """今夜の関所の数の 1 行(作った数が 0 なら空)。"""
+    s = STATS
+    if not s.get("items"):
+        return ""
+    kinds = " / ".join(f"{n} {k['items']} 件: 作り直し {k['redo']} 面・外した {k['dropped']} 面・全部落ち {k['all_failed']} 件"
+                       for n, k in sorted(s["kinds"].items()))
+    return (f"関所の数({label}): AI で作った {s['items']} 件 / K3 落ちた面 {s['k3_fail']}・外した面 {s['k3_dropped']}・"
+            f"判定なし {s['k3_unjudged']} / K4 作り直し {s['k4_redo']} 面・外した {s['k4_dropped']} 面 / {kinds}")
 
 
 def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: str, source: str = "",
@@ -323,6 +378,7 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
         probs.setdefault(i, []).extend(rs)
     redone = []
     k3_bad = {}
+    first_probs = {i: list(rs) for i, rs in probs.items()}  # 数え用(1 回目の関所で落ちた面と理由)
     if probs:
         bad = sorted(probs)
         redone = [forms[i] for i in bad]
@@ -354,6 +410,7 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
         i = min(probs)
         dropped.append([faces[i][0], probs[i]])
         faces.pop(i)
+    _count(kind, first_probs, redone, dropped, k3_log, k3_bad, all_failed=not faces)
     if not faces:
         raise ValueError("関所で全部の面が落ちました: " + " / ".join(f"{f}: {' '.join(r)}" for f, r in dropped))
     item = {"key": _clean(raw.get("key")) or guid_src[:30], "kind": kind, "why": _clean(raw.get("why")),
