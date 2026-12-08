@@ -241,11 +241,21 @@ def write3_mark(col, day: dt.date, rollover: int) -> str:
     return "○" if hit else "なし"
 
 
+def knob_lines(today: dt.date) -> list:
+    """S7:量の自動で変えた・戻した知らせ(書いた日から表の日数)。帳面が読めなくても看板と予定カードは止めない"""
+    try:
+        import deck_knobs
+        return deck_knobs.board_lines(today)
+    except Exception as e:  # noqa: BLE001
+        common.log(f"量の自動の知らせが読めません: {e!r}")
+        return []
+
+
 def decision_lines() -> list:
     """判断の待ちと、Claude がまだ読んでいない答えの数(中身は Web ツールの予定の画面に出す)"""
     try:  # 一覧が壊れていても、朝の看板と予定カードは止めない(見直しの 1 番)
         import publish
-        asked = [d.get("id") for d in publish.read_json(publish.DECISIONS_PATH, [])]
+        asked = [d.get("id") for d in publish.all_decisions()]
         answers = {a.get("id"): a for a in publish.read_json(publish.ANSWERS_PATH, [])}
         waiting = sum(1 for i in asked if i not in answers)
         unread = sum(1 for a in answers.values() if not a.get("read"))
@@ -307,6 +317,7 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict, extra: list = ()) ->
         voice = "○" if yd["行"].get("02", {}).get("枚", 0) else "なし"
         foot.append(f"昼の声 {voice} 夜の 3 文 {write3_mark(col, y, days.rollover)}")
     foot += list(extra)  # 週の報告・2 週の提案(report.board_lines。報告の朝・提案の朝だけ)
+    foot += knob_lines(today)
     foot += decision_lines()
     body = "<br>".join(out) + "<hr>" + "<br>".join(html.escape(x) for x in foot)
     title = f"{today.month}/{today.day}({WEEK[today.weekday()]}) {' ・ '.join(kinds)}"

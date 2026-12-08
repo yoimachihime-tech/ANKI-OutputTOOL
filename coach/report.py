@@ -501,11 +501,26 @@ def choices_for(rr: dict, who: str) -> list:
 def proposal_decision(rr: dict, rule: dict, f: dict, today: dt.date) -> dict:
     """2 週の提案を、予定と判断の画面の判断 1 件にする(id は日付から = 同じ朝に二重に足さない)"""
     text = proposal_text(rr, f)
-    return {"id": f"proposal-{today.isoformat()}",
-            "asked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-            "question": "2 週の提案:" + proposal_what(rule, f),
-            "detail": f"{text}。PC は量の設定をまだ書きません(S7 まで)。答えは次の会話で Claude が読みます。",
-            "choices": choices_for(rr, rule["誰が"]), "allow_note": True}
+    dec = {"id": f"proposal-{today.isoformat()}",
+           "asked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+           "question": "2 週の提案:" + proposal_what(rule, f),
+           "detail": f"{text}。この行は PC が量の設定を書きません。答えは次の会話で Claude が読みます。",
+           "choices": choices_for(rr, rule["誰が"]), "allow_note": True}
+    try:  # S7:表 deck_limits.json のつまみに当たる行は、答えで PC が次の朝に書く(deck_knobs.py)
+        import deck_knobs
+        knob = deck_knobs.knob_for_rule(rr, rule, f, today)
+    except Exception as e:  # noqa: BLE001 — つまみの表が読めなくても提案は出す(Claude への判断のまま)
+        common.log(f"2 週の提案:つまみの表が読めません(Claude への判断のまま): {e!r}")
+        knob = None
+    if knob:
+        table = {k: v for k, v in rr["判断の選択肢"].items() if isinstance(v, list)}
+        dec["choices"] = list(table["自動" if knob["自動"] else "提案"])
+        when = (f"答えが無くても次の朝 4:30 に PC が書きます(下げる向き・{knob['回']} 回目の提案)。"
+                f"「{dec['choices'][-1]}」なら書きません。" if knob["自動"] else
+                f"「{dec['choices'][0]}」が届いた次の朝 4:30(まだ学んでいない時)に PC が書きます。")
+        dec["detail"] = f"{text}。{knob['見込み']}。{when}書いた後に「戻しますか」を出します。答えが無いまま {knob['閉じるまでの日']} 日で閉じます(変えません)。"
+        dec["knob"] = knob
+    return dec
 
 
 def add_decision(path: str, dec: dict) -> bool:

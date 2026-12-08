@@ -161,6 +161,19 @@ def main() -> None:
         check("一覧が崩れても止まらず 1 行で知らせる", board.decision_lines() == ["判断の一覧が読めません(次の会話で Claude が直します)"])
         check("試験の記録は一時の場所へ", os.path.exists(common.LOG_PATH) and common.LOG_PATH.startswith(tmp))
 
+        # 6b. S7:decisions_auto.json(量の自動)も合わせて読む・答えが無いまま閉じた判断は出さない
+        folder = os.path.dirname(publish.DECISIONS_PATH)
+        publish.write_json(publish.DECISIONS_PATH, [{"id": "proposal-a"}, {"id": "proposal-b"}])
+        publish.write_json(os.path.join(folder, "decisions_auto.json"), [{"id": "undo-proposal-x"}, {"id": "proposal-a"}])
+        publish.write_json(os.path.join(folder, "deck_knobs.json"),
+                           {"判断": {"proposal-b": {"状態": "閉じた(答え無し)"}}, "値": {}, "記録": []})
+        check("合わせて読み・同じ id は 1 つ・閉じた判断は出さない",
+              [d["id"] for d in publish.all_decisions()] == ["proposal-a", "undo-proposal-x"])
+        publish.write_json(publish.ANSWERS_PATH, [])
+        check("判断の待ちは量の自動の分も数える", board.decision_lines()[0].startswith("判断 2 件が待っています"))
+        for n in ("decisions_auto.json", "deck_knobs.json"):
+            os.remove(os.path.join(folder, n))
+
         # 7. push の中身:看板の記録が今日の時だけ today・published_at(見直しの一覧 8)・report・status
         check("PC の持ち物に report と status", "report" in publish.PC_KEYS and "status" in publish.PC_KEYS
               and not set(publish.PC_KEYS) & set(publish.WEB_KEYS))

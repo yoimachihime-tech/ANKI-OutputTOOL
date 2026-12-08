@@ -4,8 +4,9 @@
 表の 1 行 = プリセット 1 つ。無ければ copy_from を写して作り、set の値(点で区切った道 "new.perDay")を変え、
 decks.row の行(children が true なら子すべて)のうち、今のプリセットが replace(既定 [copy_from])の物に付ける。
 ほかのプリセットのデッキ(自動再生を切った「音声手動再生」など)は触らずに記録に出す。フィルターデッキは飛ばす。
-数はコードに持たない(S7 の量の自動は表を書き換えるだけ)。表と今の設定の差だけを書く = 毎朝回してよい。
-デッキごとの「このデッキ」の上限(newLimit)には触らない。
+数はコードに持たない。表と今の設定の差だけを書く = 毎朝回してよい。
+S7(DESIGN.md の「S7 返事のボタンと量の自動」):表の「つまみ」の値を deck_knobs.py が答えで動かし(帳面)、
+今日の日の種類の値を表の行に足してから書く。デッキの値(デッキごとの上限 newLimit など)は表の decks.deck_set に書いた物だけ。
 
 デッキの設定を変えるので、iPhone が学ぶ前の朝 4:30 の組で回す。
 既定は下見。--apply で、写しを取ってから書き、確かめ(カード・ノート・記録・デッキの数・全同期の印・col.usn)、
@@ -13,6 +14,7 @@ decks.row の行(children が true なら子すべて)のうち、今のプリ�
 --col <path> は試し用(同期しない・写しを取らない)。--table <path> は試し用の表。
 """
 import argparse
+import datetime as dt
 import json
 import os
 import sys
@@ -21,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.dirname(HERE))
 import common  # noqa: E402
+import deck_knobs  # noqa: E402
 
 TABLE_PATH = os.path.join(HERE, "deck_limits.json")
 
@@ -99,6 +102,9 @@ def plan(col, rows: list) -> tuple:
                 deck = col.decks.get(i)
                 if deck.get("dyn"):
                     continue
+                for key, want in (d.get("deck_set") or {}).items():
+                    if deck.get(key) != want:
+                        changes.append(f"デッキの値: {deck['name']} の {key} {deck.get(key)} → {want}")
                 now = by_id.get(deck.get("conf"), f"id {deck.get('conf')}")
                 if now == name:
                     continue
@@ -131,10 +137,17 @@ def write(col, rows: list) -> None:
         did, _row = common.row_deck(col, str(d["row"]))
         for i in (col.decks.deck_and_child_ids(did) if d.get("children") else [did]):
             deck = col.decks.get(i)
-            if deck.get("dyn") or deck.get("conf") == conf["id"]:
+            if deck.get("dyn"):
                 continue
-            if by_id.get(deck.get("conf")) in replace:
+            dirty = False
+            for key, want in (d.get("deck_set") or {}).items():
+                if deck.get(key) != want:
+                    deck[key] = want
+                    dirty = True
+            if deck.get("conf") != conf["id"] and by_id.get(deck.get("conf")) in replace:
                 deck["conf"] = conf["id"]
+                dirty = True
+            if dirty:
                 col.decks.save(deck)
 
 
@@ -155,6 +168,42 @@ def restore_to(dst):
     return common.open_col()
 
 
+def knob_rows(col, rows: list, today: dt.date, data_dir: str, studied: int) -> tuple:
+    """S7:答えで段を動かし(帳面の写し)、今日の日の種類の値を表の行に足す。(行, 新しい帳面, 足す判断, 記録の行)"""
+    import board
+    spec = deck_knobs.load_spec(TABLE_PATH_USED[0])
+    deck_knobs.check_overlap(spec, rows)
+    p = deck_knobs.paths(data_dir)
+    led = deck_knobs.load_ledger(p["ledger"])
+    answers = {a.get("id"): a for a in deck_knobs.read_json(p["answers"], []) if isinstance(a, dict)}
+    new_led, notes, new_decs = deck_knobs.settle(spec, led, deck_knobs.all_decisions(p), answers, today, bool(studied))
+    if studied:
+        notes.append(f"今日はもう学んだ(答え {studied} 件)ので、段は動かしません(次の朝に)")
+    board.CALENDAR_PATH = os.path.join(data_dir, "calendar.json")
+    kinds = board.kinds_of(board.Days(col, today, board.load_rules()), today)
+    skip = set()
+    for knob in spec.get("つまみ") or []:
+        shared = deck_knobs.shared_decks(col, knob)
+        if shared:
+            skip.add(knob["名前"])
+            notes.append(f"{knob['名前']}: プリセット {knob['プリセット']} を行の外のデッキも使うので書きません: {shared[:3]}")
+    out, more = deck_knobs.inject(spec, new_led, kinds, rows, skip)
+    notes.append(f"今日の日の種類: {' ・ '.join(kinds)}")
+    return out, new_led, new_decs, notes + more
+
+
+TABLE_PATH_USED = [TABLE_PATH]
+
+
+def save_knobs(data_dir: str, led: dict, new_decs: list) -> None:
+    p = deck_knobs.paths(data_dir)
+    if new_decs:
+        cur = deck_knobs.read_json(p["auto"], [])
+        have = {d.get("id") for d in cur if isinstance(d, dict)}
+        deck_knobs.write_json(p["auto"], cur + [d for d in new_decs if d["id"] not in have])
+    deck_knobs.write_json(p["ledger"], led)
+
+
 def main(argv=None) -> None:
     if sys.stdout is not None:  # タスク スケジューラの pythonw では画面が無い(記録は coach.log へ)
         sys.stdout.reconfigure(encoding="utf-8")
@@ -162,7 +211,15 @@ def main(argv=None) -> None:
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--col")
     ap.add_argument("--table", default=TABLE_PATH)
+    ap.add_argument("--today", help="試し用:この日の朝として(YYYY-MM-DD。--col の時だけ)")
+    ap.add_argument("--data-dir", help="試し用:帳面・答え・判断の場所(--col の時。無ければ本物を読むだけで書かない)")
+    ap.add_argument("--ignore-studied", action="store_true", help="試し用:今日の答えがあっても書く(--col の時だけ)")
     args = ap.parse_args(argv)
+    if (args.today or args.data_dir or args.ignore_studied) and not args.col:
+        common.fail("--today・--data-dir・--ignore-studied は写し(--col)の時だけ")
+    TABLE_PATH_USED[0] = args.table
+    data_dir = args.data_dir or common.DATA_DIR
+    save_led = bool(args.apply and (not args.col or args.data_dir))
     try:
         rows = load_table(args.table)
     except common.CoachStop as e:
@@ -180,11 +237,19 @@ def main(argv=None) -> None:
     try:
         if auth:
             col, _ = common.sync(col, auth)
+        import board
+        today = dt.date.fromisoformat(args.today) if args.today else board.anki_today(col)
+        studied = 0 if args.ignore_studied else deck_knobs.studied_today(col, today)
+        rows, led, new_decs, knob_notes = knob_rows(col, rows, today, data_dir, studied)
+        for line in knob_notes:
+            common.log("量の自動: " + line)
         changes, skips = plan(col, rows)
         for line in skips:
             common.log("新規の上限: " + line)
         if not changes:
             common.log("新規の上限: 変える物はありません")
+            if save_led:
+                save_knobs(data_dir, led, new_decs)
             return
         for line in changes:
             common.log("新規の上限: " + line)
@@ -227,6 +292,8 @@ def main(argv=None) -> None:
             if pending:
                 raise common.CoachStop(f"送っていないデッキ・プリセットが {pending} 個残った(1 回目の同期は済み)")
             common.log("AnkiWeb へ送りました。iPhone は同期してから学んでください。")
+        if save_led:
+            save_knobs(data_dir, led, new_decs)  # 書いて確かめて送れた後にだけ(途中で止まれば次の朝にやり直す)
     except common.CoachStop as e:
         common.fail(str(e))
     finally:

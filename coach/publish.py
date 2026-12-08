@@ -198,7 +198,7 @@ def push_values(col, today: dt.date = None) -> dict:
     message = "" if ok else BOARD_FAIL.format(day=day)
     if not ok and not os.path.exists(BOARD_STATE_PATH):
         message = BOARD_FIRST  # まだ一度も看板を作っていない = 失敗ではない(入れた日の夜に「作れませんでした」と出さない)
-    values = {"decisions": read_json(DECISIONS_PATH, []),
+    values = {"decisions": all_decisions(),
               "roadmap": read_json(ROADMAP_PATH, []),
               "kinds": rules.get("カレンダーの種類", []),
               "report": latest_report(),
@@ -209,10 +209,27 @@ def push_values(col, today: dt.date = None) -> dict:
     return values
 
 
+def all_decisions() -> list:
+    """判断の一覧:decisions.json(Claude と週の報告が足す)と decisions_auto.json(量の自動 deck_knobs が足す)を合わせる。
+    答えが無いまま閉じた判断(deck_knobs の帳面)は出さない。合わせるのは読む所だけ(ファイルの持ち主は別)"""
+    import deck_knobs
+    folder = os.path.dirname(DECISIONS_PATH)
+    closed = deck_knobs.closed_ids(folder)
+    out, seen = [], set()
+    lists = [read_json(DECISIONS_PATH, []), read_json(os.path.join(folder, deck_knobs.AUTO_NAME), [])]
+    if any(not isinstance(x, list) or any(not isinstance(d, dict) for d in x) for x in lists):
+        raise ValueError("判断の一覧の形が崩れている(並びでない・辞書でない行がある)")
+    for d in lists[0] + lists[1]:
+        if d.get("id") not in seen and d.get("id") not in closed:
+            seen.add(d.get("id"))
+            out.append(d)
+    return out
+
+
 def show_answers() -> int:
     """まだ読んでいない答えを出して、読んだ印を付ける"""
     answers = read_json(ANSWERS_PATH, [])
-    qs = {d.get("id"): d for d in read_json(DECISIONS_PATH, [])}
+    qs = {d.get("id"): d for d in all_decisions()}
     unread = [a for a in answers if not a.get("read")]
     if not unread:
         print("まだ読んでいない答えはありません(answers.json の最後の写し:"

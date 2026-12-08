@@ -7,7 +7,7 @@ python coach/test_deck_limits.py [--src <collection.anki2>]
 1. 表どおりの値と付け替え。写した元のほかの値(復習の上限・望む正答率など)は同じ。Default は変わらない。
    ほかのプリセットのデッキは触らない。カード・ノート・記録・デッキの数・scm・col.usn は同じ。99 の今日の新規は 0。
 2. 2 回目は何も書かない(デッキとプリセットの mod が進まない)。
-3. 表の値を変えると(S7 の形)、その差だけを書く。
+3. 表の値を変えると、その差だけを書く(つまみの値は S7 の test_deck_knobs.py)。
 4. 無いプリセットで写す元が無い・行が無い・値の道が無い時は止まる(終了コード 2・何も書かない)。
 """
 import argparse
@@ -54,10 +54,10 @@ def copy(src, name):
     return dst
 
 
-def table_file(name, presets):
+def table_file(name, presets, knobs=None):
     p = os.path.join(TMP, name)
     with open(p, "w", encoding="utf-8") as f:
-        json.dump({"presets": presets}, f, ensure_ascii=False)
+        json.dump({"presets": presets, "つまみ": knobs or []}, f, ensure_ascii=False)
     return p
 
 
@@ -95,8 +95,13 @@ def main():
     ap.add_argument("--src", default=REAL)
     args = ap.parse_args()
     with open(TABLE, encoding="utf-8") as f:
-        rows = json.load(f)["presets"]
-    want = {r["name"]: r["set"]["new.perDay"] for r in rows}
+        table = json.load(f)
+    rows = table["presets"]
+    # 決まった値:presets の set と、日の種類で変わらないつまみ(S7)の初めの値。03(日の種類ごと)は段のどれか
+    want = {r["name"]: r["set"]["new.perDay"] for r in rows if "new.perDay" in r.get("set", {})}
+    want.update({k["プリセット"]: k["初めの値"] for k in table.get("つまみ", []) if not isinstance(k["段"], dict)})
+    by_kind = {k["プリセット"]: sorted({v for lad in k["段"].values() for v in lad})
+               for k in table.get("つまみ", []) if isinstance(k["段"], dict)}
 
     # 1. 表どおりに書く
     p = copy(args.src, "a")
@@ -108,12 +113,14 @@ def main():
     print("   今日の新規(後):", tree1)
     for name, n in want.items():
         ok(f"1. {name} の新規/日 = {n}", confs1.get(name, {}).get("new", {}).get("perDay") == n)
+    for name, vals in by_kind.items():
+        ok(f"1. {name} の新規/日は日の種類の段のどれか {vals}", confs1.get(name, {}).get("new", {}).get("perDay") in vals)
     ok("1. Default は変わらない", strip(confs1["Default"]) == strip(confs0["Default"])
        and confs1["Default"]["new"]["perDay"] == confs0["Default"]["new"]["perDay"])
     for name in ("母艦 04 帳", "母艦 99 倉庫"):
         ok(f"1. {name} のほかの値は Default のまま(復習の上限・望む正答率ほか)",
            strip(confs1[name]) == strip(confs0["Default"]))
-    for name in ("母艦 03 弱点", "母艦 02 声"):
+    for name in ("母艦 03 弱点", "母艦 02 声", "母艦 01 物語"):
         ok(f"1. {name} のほかの値は前のまま", strip(confs1[name]) == strip(confs0[name]))
     ids = {c["id"]: n for n, c in confs1.items()}
     ids0 = {c["id"]: n for n, c in confs0.items()}
@@ -125,8 +132,11 @@ def main():
            moved and all(ids[decks1[n]["conf"]] == name for n in moved))
         ok(f"1. {head} のほかのプリセットのデッキ {len(kept)} 個は触らない",
            all(decks1[n]["conf"] == decks0[n]["conf"] for n in kept), str(kept))
-        ok(f"1. {head} のデッキごとの上限(newLimit)は触らない",
-           all(decks1[n].get("newLimit") == decks0[n].get("newLimit") for n in names))
+        if head == "04":  # 表の deck_set {"newLimit": null}(2026-12-08 夜の決め:04 も新規を出す)
+            ok("1. 04 のデッキごとの上限(newLimit)を外す", all(decks1[n].get("newLimit") is None for n in names))
+        else:
+            ok(f"1. {head} のデッキごとの上限(newLimit)は触らない",
+               all(decks1[n].get("newLimit") == decks0[n].get("newLimit") for n in names))
     others = [n for n in decks1 if n.split(" ")[0] not in ("04", "99") and not decks1[n].get("dyn")]
     ok("1. 04・99 の外のデッキのプリセットは同じ", all(decks1[n]["conf"] == decks0[n]["conf"] for n in others))
     ok("1. カード・ノート・記録・デッキの数・scm・col.usn は同じ", tot1 == tot0, f"{tot0} → {tot1}")
@@ -139,11 +149,12 @@ def main():
     ok("2. 2 回目はデッキとプリセットの mod が進まない", mods2 == mods1)
 
     # 3. 表の値を変えると差だけ(S7 の形)
-    t3 = table_file("t3.json", [dict(r, set={"new.perDay": 5}) if r["name"] == "母艦 03 弱点" else r for r in rows])
+    t3 = table_file("t3.json", [dict(r, set={"new.perDay": 1}) if r["name"] == "母艦 99 倉庫" else r for r in rows],
+                    knobs=table.get("つまみ"))
     rc, out = run(p, "--apply", "--table", t3)
     confs3, _d, _t, tot3, mods3 = snap(p)
     lines = [ln for ln in out.splitlines() if "値:" in ln or "作る:" in ln or "付ける:" in ln]
-    ok("3. 表の 03 を 5 にすると、その 1 件だけ書く", rc == 0 and len(lines) == 1 and confs3["母艦 03 弱点"]["new"]["perDay"] == 5,
+    ok("3. 表の 99 を 1 にすると、その 1 件だけ書く", rc == 0 and len(lines) == 1 and confs3["母艦 99 倉庫"]["new"]["perDay"] == 1,
        str(lines))
     ok("3. デッキの mod は進まない・数と scm は同じ", mods3[0] == mods1[0] and tot3 == tot0)
 
@@ -154,7 +165,7 @@ def main():
         "写す元が無い": [{"name": "母艦 77 無い", "copy_from": "無いプリセット", "set": {"new.perDay": 1}}],
         "行が無い": [{"name": "母艦 77 無い", "copy_from": "Default", "decks": {"row": "77", "children": True},
                      "set": {"new.perDay": 1}}],
-        "値の道が無い": [{"name": "母艦 03 弱点", "set": {"new.perDayX": 1}}],
+        "値の道が無い": [{"name": "母艦 01 物語", "set": {"new.perDayX": 1}}],
         "表が壊れている": None,
     }
     for label, presets in bad.items():
@@ -165,7 +176,7 @@ def main():
         else:
             # 先頭に正しい 1 行を置き、後ろの行で止まっても前の行を書いていないことも見る
             t = table_file(f"bad_{len(label)}_{label}.json",
-                           [{"name": "母艦 02 声", "set": {"new.perDay": 9}}] + presets)
+                           [{"name": "母艦 05 合図", "set": {"new.perDay": 9}}] + presets)
         rc, out = run(q, "--apply", "--table", t)
         ok(f"4. {label}: 終了コード 2", rc == 2, out[-200:])
         ok(f"4. {label}: 何も書かない", snap(q)[4] == before)
