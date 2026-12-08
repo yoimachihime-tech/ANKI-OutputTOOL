@@ -17,5 +17,5 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnB
     -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
 # 4 hours: media sync may wait up to 90 min, plus AI calls and two collection syncs (review item 25, 2026-12-08)
 Register-ScheduledTask -TaskName "AnkiCoach Capture" -Action $action -Trigger $trigger -Settings $settings `
-    -Description "Google Form -> Anki cards (coach/capture.py). Log: %LOCALAPPDATA%\AnkiCoach\coach.log" -Force | Out-Null
+    -Description "Nightly coach: capture, button rule, today's pick, guide card (coach/nightly.py). Log: %LOCALAPPDATA%\AnkiCoach\coach.log" -Force | Out-Null
 Get-ScheduledTask -TaskName "AnkiCoach Capture" | Select-Object TaskName, State

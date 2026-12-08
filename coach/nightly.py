@@ -11,21 +11,28 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 
+# (名前, 台本と引数, 時間の上限 分)。上限を越えたら止めて次の段へ(残った子がコレクションを握り続けないように)
 STEPS = [
-    ("取り込み(フォーム → カード)", ["capture.py", "--apply"]),
-    ("裏のボタンの基準の 1 行", ["button_rule.py", "--apply"]),
-    ("今日の 1 本", ["today_pick.py", "--apply"]),
-    ("00 の使い方のカード(押されていたら新規に戻す)", ["guide_card.py", "--apply"]),
+    ("取り込み(フォーム → カード)", ["capture.py", "--apply"], 180),
+    ("裏のボタンの基準の 1 行", ["button_rule.py", "--apply"], 20),
+    ("今日の 1 本", ["today_pick.py", "--apply"], 20),
+    ("00 の使い方のカード(押されていたら新規に戻す)", ["guide_card.py", "--apply"], 20),
 ]
 
 
 def main() -> int:
     worst = 0
-    for name, cmd in STEPS:
+    for name, cmd, minutes in STEPS:
         common.log(f"夜の仕事: {name} を始めます")
         env = dict(os.environ)
         env.pop("ELECTRON_RUN_AS_NODE", None)
-        r = subprocess.run([sys.executable, os.path.join(HERE, cmd[0])] + cmd[1:], cwd=os.path.dirname(HERE), env=env)
+        try:
+            r = subprocess.run([sys.executable, os.path.join(HERE, cmd[0])] + cmd[1:], cwd=os.path.dirname(HERE),
+                               env=env, timeout=minutes * 60)
+        except subprocess.TimeoutExpired:
+            common.log(f"夜の仕事: {name} が {minutes} 分を越えたので止めました。次の段へ進みます")
+            worst = max(worst, 4)
+            continue
         if r.returncode:
             common.log(f"夜の仕事: {name} は止まりました(終了コード {r.returncode})。次の段へ進みます")
             worst = max(worst, r.returncode)

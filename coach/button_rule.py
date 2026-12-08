@@ -84,7 +84,8 @@ def render_ok(col, mid, remove: bool) -> bool:
 
 
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout is not None:  # タスク スケジューラの pythonw では画面が無い(記録は coach.log へ)
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--remove", action="store_true", help="1 行を外す(慣れた後)")
@@ -154,4 +155,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 — pythonw では画面に出ないので、記録に残してから止まる
+        import traceback
+        common.log("止まりました(思わぬ誤り):\n" + traceback.format_exc())
+        sys.exit(3)
