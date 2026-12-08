@@ -119,6 +119,11 @@ def with_capture(templates: list, cfg: dict, labels: dict) -> list:
         out.append(dict(t, afmt=t["afmt"] + chip))
     return out
 
+BACK_PLAY_JS = """<script>(function(){var b=document.getElementById('bkp'),t=document.getElementById('bkpt'),
+s=document.querySelector('.lsrc');if(!b)return;if(!s||!s.getAttribute('data-src')){b.style.display='none';return;}
+var a=new Audio(s.getAttribute('data-src'));a.onended=function(){t.textContent='もう一度聞く';};
+b.onclick=function(){if(a.paused){a.currentTime=0;a.play();t.textContent='止める';}else{a.pause();t.textContent='もう一度聞く';}};})();</script>"""
+
 STORY_TEMPLATES = [
     {
         "name": "1. 聞く",
@@ -126,8 +131,11 @@ STORY_TEMPLATES = [
                 '<div class="panel">{{ListenAudio}}'
                 '<div class="hint">文字を見ずに 2 回聞く。だれが・何を・なぜ、を思い浮かべたら裏へ。</div></div>'
                 '<div class="lbl">今日の語</div>{{Words}}</div>',
+        # 裏の再生ボタン(2026-12-08 のユーザーの頼み)。01 のプリセットは自動再生が入っているので、裏に [sound:] を置くと
+        # めくるたびに鳴る。全文の欄の見えない印(.lsrc の data-src = 音声のファイル名)を JS が読み、押した時だけ鳴らす。
         "afmt": '<div class="hd"><span class="tag">01 聞く · 答え合わせ</span><span class="wk">会話の全文</span></div>'
-                '{{Listen}}<div class="lbl">今日の語</div>{{Words}}',
+                '<div id="bkp" class="play"><span class="tri"></span><span id="bkpt">もう一度聞く</span></div>'
+                '{{Listen}}<div class="lbl">今日の語</div>{{Words}}' + BACK_PLAY_JS,
     },
     {
         "name": "2. 読む",
@@ -291,7 +299,8 @@ def build(data: dict, out_path: str) -> None:
                           for w, m, ex in ep["target_words"]) + "</div>")
         story_deck.add_note(genanki.Note(
             model=story_model,
-            fields=[title_html(data, ep), bubbles(ep["listen"], ja, first, targets), ep["listen_ja"],
+            fields=[title_html(data, ep), bubbles(ep["listen"], ja, first, targets)
+                    + f'<span class="lsrc" data-src="{listen_name}" style="display:none"></span>', ep["listen_ja"],
                     audio_html, _highlight(ep["read"], targets), ep["read_ja"], words_html],
             guid=genanki.guid_for("mokan-story", data["series"], data["week"], n),
             due=n, tags=["母艦::物語", tag]))
