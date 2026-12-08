@@ -37,6 +37,7 @@ TIPS_MODEL_NAME = "母艦 Tips v1"
 STATE_PATH = os.path.join(common.DATA_DIR, "capture_state.json")
 STATUS_HEADER = "カード化"
 MAX_FAILS = 3
+MAX_WAIT_NIGHTS = 7  # 同じ行が「待ち」を起こし続けたら止める晩の数(見直し 30)
 STOP_AFTER_APPEND = ("止め: 添削結果への追記の後で止まりました。添削結果の表にこの英文が入っていないか確かめ、"
                      "この印を消すとやり直します。")
 KINDS = ("単語", "表現", "英文", "文法の質問", "Tips")
@@ -605,11 +606,13 @@ def main() -> None:
             if r["status"]:
                 continue
             # 書いた「止め」の印をユーザーが消した = やり直しの合図(見直し 21。帳面の数だけで飛ばし続けない)
-            for x in ("append_started", "stop_written", "stop_text"):
+            for x in ("append_started", "stop_written", "stop_text", "wait_nights"):
                 st.pop(x, None)
             st["fails"] = 0
             common.log(f"  「{r['text'][:30]}」: 止めの印が消されたので、やり直します")
         todo.append((k, r))
+    # 前の晩に「待ち」を起こした行は後ろへ回す(その行だけの時間切れなどで、ほかの行まで毎晩飛ばさない。見直し 30)
+    todo.sort(key=lambda kr: state.get(kr[0], {}).get("wait_nights", 0))
     common.log(f"取り込み: フォームの行 {len(rows)} / これから作る {len(todo)}")
     if not todo and not failed:  # 止めの印だけ書く行がある時は、下で書いてから終わる
         return
@@ -635,10 +638,15 @@ def main() -> None:
                     # 追記した後に止まった。作り直すと二重に追記するので、ユーザーに確かめてもらう
                     st["fails"] = MAX_FAILS
                     failed[k] = f"{STOP_AFTER_APPEND}{e}"[:300]
-                elif is_call_error(e):
-                    # 上限・キー・回線: 行の失敗に数えない。残りの行も同じ目に遭うので、今夜は呼ばない
+                elif is_call_error(e) and st.get("wait_nights", 0) + 1 < MAX_WAIT_NIGHTS:
+                    # 上限・キー・回線: 行の失敗に数えない。残りの行も同じ目に遭うので、今夜は呼ばない。
+                    # ただし同じ行が MAX_WAIT_NIGHTS 晩続けて起こしたら、その行だけの物とみて止める
+                    st["wait_nights"] = st.get("wait_nights", 0) + 1
                     call_stop = str(e).splitlines()[0][:120]
                     failed[k] = f"待ち(AI・シートを呼べず: {call_stop})"[:300]
+                elif is_call_error(e):
+                    st["fails"] = MAX_FAILS
+                    failed[k] = f"止め: {MAX_WAIT_NIGHTS} 晩続けて AI・シートを呼べませんでした。この印を消すとやり直します。{e}"[:300]
                 else:
                     st["fails"] = st.get("fails", 0) + 1
                     word = "止め" if st["fails"] >= MAX_FAILS else f"失敗({st['fails']} 回目)"

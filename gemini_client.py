@@ -327,6 +327,11 @@ def _post_to_model(url: str, body: dict, api_key: str, timeout: int,
                     f"\n詳細: {detail}",
                     "overloaded",
                 ) from e
+            key_problem = "api_key" in detail.lower() or "api key" in detail.lower()  # キーの誤りも 400 で返る
+            if 400 <= e.code < 500 and e.code not in (401, 403, 404) and not key_problem:
+                # 400 など = この頼みの中身が受け付けられなかった(キー・モデル名の誤りではない)。
+                # 呼ぶ所の失敗にすると、夜の取り込みで後ろの行まで毎晩「待ち」になる(coach 見直し 30)
+                raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {detail}") from e
             raise GeminiCallError(f"Gemini API呼び出しに失敗しました: {detail}") from e
         except Exception as e:  # noqa: BLE001
             last_detail = str(e)

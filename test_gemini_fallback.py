@@ -160,6 +160,16 @@ def main():
     # 回線そのものの失敗は予備でも同じなので切り替えない
     _, error, used, _ = run(lambda: urllib.error.URLError(OSError("getaddrinfo failed")))
     check(error is not None and "gemini-flash-lite-latest" not in used, "時間切れ以外の通信失敗は切り替えない")
+    # coach 見直し 30: 頼みの中身の 400 は呼ぶ所の失敗にしない(夜の取り込みで後ろの行を止めない)。
+    # キーの誤り(Google は 400 で返す)・上限・混雑は呼ぶ所の失敗のまま
+    kinds = {}
+    for name, fail in {"中身の400": lambda: _http_error(400, '{"error":{"status":"INVALID_ARGUMENT"}}'),
+                       "キーの400": NO_SWITCH["キーの誤り(400)"],
+                       "前払い切れ": NO_SWITCH["前払いクレジット切れ"]}.items():
+        _, error, _, _ = run(fail, fallback="")
+        kinds[name] = isinstance(error, g.GeminiCallError)
+    check(kinds == {"中身の400": False, "キーの400": True, "前払い切れ": True},
+          f"呼ぶ所の失敗の見分け {kinds}")
     check_sticky()
     check_split_parts()
     print("全部OK" if failures == 0 else f"{failures} 件NG")
