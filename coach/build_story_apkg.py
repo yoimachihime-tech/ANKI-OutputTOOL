@@ -75,7 +75,47 @@ summary{color:#7cc4ff}
 .notes .h{font-size:12px;font-weight:700;color:#7cc4ff;margin-bottom:6px}
 .notes div{font-size:14px;line-height:1.7;margin:6px 0}.notes b{color:#ffb454}
 hr{border:none;border-top:1px solid #263350;margin:16px 0}
+.cap{display:flex;justify-content:flex-end;margin-top:18px;border-top:1px solid #263350;padding-top:14px}
+.capbtn{display:inline-flex;align-items:center;height:40px;padding:0 16px;border-radius:20px;border:1px solid #8fd3c1;color:#8fd3c1;font-size:14px;font-weight:700;text-decoration:none}
+.capbtn.on{background:#8fd3c1;color:#0d2420}
 """
+
+# 「＋ 追加」の札(2026-12-08 のユーザーの決め:案ア)。押すと、取り込みのフォームを入力済みで開く。
+# 指で選んだ語を selectionchange で覚えておく(押した瞬間に選びが外れても語が残るように)。
+# AnkiMobile は次のカードでもページを使い回すので、document への受け口は 1 回だけ付け、
+# 中で今のカードの関数(window.__mkcap)を呼ぶ。フォームの URL と欄の番号は config.json の capture_form。
+CAPTURE_JS = r"""<div class="cap"><a id="mkcapa" class="capbtn" href="#">＋ 追加</a></div>
+<script>(function(){
+var F=__FORM__,L=__LABEL__,a=document.getElementById('mkcapa');if(!a)return;var sel='',ctx='';
+function t(q){var e=document.querySelector(q);return e?(e.innerText||e.textContent).replace(/\s+/g,' ').trim():'';}
+function link(){var c=ctx||t('.read')||t('.msgs');c=c.slice(0,400);
+var s=L+' · '+[t('.series'),t('.ep')].filter(Boolean).join(' ');
+var p='usp=pp_url&'+F.text+'='+encodeURIComponent(sel)+'&'+F.context+'='+encodeURIComponent(c)+'&'+F.source+'='+encodeURIComponent(s);
+return F.url+(F.url.indexOf('?')<0?'?':'&')+p;}
+function upd(){var g=window.getSelection?window.getSelection():null,s=g?String(g).replace(/\s+/g,' ').trim():'';
+if(s&&s.length<=80){sel=s;var n=g.anchorNode,el=n&&(n.nodeType===1?n:n.parentElement),b=el&&el.closest?el.closest('.bb,.read,.notes div,.wm div'):null;ctx=b?(b.innerText||b.textContent).replace(/\s+/g,' ').trim():'';}
+a.textContent=sel?'＋ 追加('+sel+')':'＋ 追加';a.className='capbtn'+(sel?' on':'');a.href=link();}
+window.__mkcap=upd;if(!window.__mkcapOn){window.__mkcapOn=1;document.addEventListener('selectionchange',function(){if(window.__mkcap)window.__mkcap();});}
+a.addEventListener('touchstart',upd);upd();})();</script>"""
+
+
+def capture_chip(cfg: dict, label: str) -> str:
+    """フォームが決まっていれば札の HTML を返す(無ければ空 = 札を出さない)。"""
+    form = (cfg or {}).get("capture_form") or {}
+    entries = form.get("entries") or {}
+    if not form.get("url") or not all(entries.get(k) for k in ("text", "context", "source")):
+        return ""
+    return (CAPTURE_JS.replace("__FORM__", json.dumps({"url": form["url"], **{k: entries[k] for k in ("text", "context", "source")}}))
+            .replace("__LABEL__", json.dumps(label, ensure_ascii=False)))
+
+
+def with_capture(templates: list, cfg: dict, labels: dict) -> list:
+    """裏(afmt)の終わりに札を足した写しを返す。labels: 型の名前 → 出どころの頭(例: 01 読む)。"""
+    out = []
+    for t in templates:
+        chip = capture_chip(cfg, labels.get(t["name"], ""))
+        out.append(dict(t, afmt=t["afmt"] + chip))
+    return out
 
 STORY_TEMPLATES = [
     {
@@ -211,11 +251,11 @@ def build(data: dict, out_path: str) -> None:
     story_model = genanki.Model(
         STORY_MODEL_ID, "母艦 物語 v1",
         fields=[{"name": n} for n in ("Title", "Listen", "ListenJA", "ListenAudio", "Read", "ReadJA", "Words")],
-        templates=STORY_TEMPLATES, css=CSS)
+        templates=with_capture(STORY_TEMPLATES, cfg, {"1. 聞く": "01 聞く", "2. 読む": "01 読む"}), css=CSS)
     voice_model = genanki.Model(
         VOICE_MODEL_ID, "母艦 声 v2",
         fields=[{"name": n} for n in ("Title", "Count", "Lines", "Audio", "Notes")],
-        templates=VOICE_TEMPLATES, css=CSS)
+        templates=with_capture(VOICE_TEMPLATES, cfg, {"1. 声に出す": "02 声"}), css=CSS)
     story_deck = genanki.Deck(STORY_DECK[1], STORY_DECK[0])
     voice_deck = genanki.Deck(RETELL_DECK[1], RETELL_DECK[0])
     media_dir = os.path.join(CACHE_DIR, "media")

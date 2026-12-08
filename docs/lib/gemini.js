@@ -16,7 +16,7 @@
 
 import {
   recordRequest, learnDailyQuotaLimit, usageSummary, quotaDateString,
-} from './quota.js?v=20261208a';
+} from './quota.js?v=20261208b';
 
 const ENDPOINT_TMPL =
   'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
@@ -363,13 +363,21 @@ async function postToModel(requestBody, apiKey, model, {
   throw new GeminiError(`Gemini API呼び出しに失敗しました: ${lastDetail}`);
 }
 
-/** 応答 JSON から生成テキストを取り出す。 */
-function textFromResponse(data) {
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (typeof text !== 'string') {
+/**
+ * 応答 JSON から生成テキストを取り出す。**text を持つ部分(parts)を全部つなげる**(2026-12-08)。
+ * Gemini はときどき答えを 2 つ以上の parts に分けて返す(gemini-3.5-flash-lite で 8 回に 1 回)。
+ * 以前は parts[0] だけを読んでいたため、答えが途中で切れて JSON の読み取りに失敗していた。
+ * 考えの途中(thought: true)の部分は除く。gemini_client.text_from_result と同じ規則。
+ */
+export function textFromResponse(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  const texts = Array.isArray(parts)
+    ? parts.filter((p) => typeof p?.text === 'string' && !p.thought).map((p) => p.text)
+    : [];
+  if (!texts.length) {
     throw new GeminiError(`Gemini APIの応答形式が想定と異なります: ${JSON.stringify(data).slice(0, 300)}`);
   }
-  return text;
+  return texts.join('');
 }
 
 /**

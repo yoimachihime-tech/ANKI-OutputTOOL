@@ -114,6 +114,23 @@ def check_sticky():
         g.ON_MODEL_FALLBACK = None
 
 
+def check_split_parts():
+    """答えが 2 つ以上の parts に分かれて返る形(2026-12-08、8 回に 1 回起きた)を全部つなげて読む。"""
+    data = {"candidates": [{"content": {"parts": [
+        {"text": '[\n {\n  "index": 1,\n  "reading": "/skaʊld/",\n'},
+        {"text": '  "meaning": "顔をしかめた"\n }\n]'},
+    ]}, "finishReason": "STOP"}]}
+    text = g.text_from_result(data)
+    check(json.loads(text)[0]["meaning"] == "顔をしかめた", "全部の parts をつなげて読む")
+    thought = {"candidates": [{"content": {"parts": [{"text": "考え", "thought": True}, {"text": '{"a":1}'}]}}]}
+    check(g.text_from_result(thought) == '{"a":1}', "考えの途中(thought)の部分は除く")
+    try:
+        g.text_from_result({"candidates": [{"content": {"parts": []}}]})
+        check(False, "文の無い答えは例外にする")
+    except g.GeminiClientError:
+        check(True, "文の無い答えは例外にする")
+
+
 def main():
     print("gemini_client 予備のモデル")
     rescued = 0
@@ -144,6 +161,7 @@ def main():
     _, error, used, _ = run(lambda: urllib.error.URLError(OSError("getaddrinfo failed")))
     check(error is not None and "gemini-flash-lite-latest" not in used, "時間切れ以外の通信失敗は切り替えない")
     check_sticky()
+    check_split_parts()
     print("全部OK" if failures == 0 else f"{failures} 件NG")
     return 0 if failures == 0 else 1
 

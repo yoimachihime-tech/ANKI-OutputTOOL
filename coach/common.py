@@ -70,9 +70,15 @@ def backup(col, label: str):
     dst = os.path.join(BACKUP_DIR, f"collection_{label}_{_dt.datetime.now():%Y%m%d_%H%M%S}.anki2")
     col.close(downgrade=False)
     shutil.copy2(COL_PATH, dst)
-    files = sorted(p for p in os.listdir(BACKUP_DIR) if p.endswith(".anki2"))
-    for old in files[:-MAX_BACKUPS]:
-        os.remove(os.path.join(BACKUP_DIR, old))
+    # 間引きは作った時刻の順で古い物から(2026-12-08 の見直し:名前順だと label ごとにまとまり、
+    # 名前が前に来る写し(before_capture など)が作った直後に消され、戻せなくなる穴があった)。
+    # 今作った写しは決して消さない。
+    paths = [os.path.join(BACKUP_DIR, p) for p in os.listdir(BACKUP_DIR) if p.endswith(".anki2")]
+    paths = sorted((p for p in paths if os.path.abspath(p) != os.path.abspath(dst)), key=os.path.getmtime)
+    for old in paths[: max(0, len(paths) - (MAX_BACKUPS - 1))]:
+        os.remove(old)
+    if not os.path.exists(dst):
+        raise CoachStop(f"写しが見つからない: {dst}")
     return open_col(), dst
 
 

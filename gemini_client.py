@@ -356,11 +356,24 @@ def call_gemini(prompt: str, api_key: str, model: str, timeout: int = 60,
             "responseSchema": response_schema,
         }
     result = _post_gemini_request(url, body, api_key, timeout)
+    return text_from_result(result)
 
+
+def text_from_result(result: dict) -> str:
+    """応答から生成テキストを取り出す。**text を持つ部分(parts)を全部つなげる**(2026-12-08)。
+
+    Gemini はときどき答えを 2 つ以上の parts に分けて返す(gemini-3.5-flash-lite で、単語カードの
+    頼み 8 回のうち 1 回)。以前は parts[0] だけを読んでいたため、答えが途中で切れて
+    「JSONとして解析できませんでした」になっていた。考えの途中(thought: true)の部分は除く。
+    docs/lib/gemini.js の textFromResponse と同じ規則。"""
     try:
-        return result["candidates"][0]["content"]["parts"][0]["text"]
-    except (KeyError, IndexError) as e:
+        parts = result["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError) as e:
         raise GeminiClientError(f"Gemini APIの応答形式が想定と異なります: {result}") from e
+    texts = [p["text"] for p in parts or [] if isinstance(p.get("text"), str) and not p.get("thought")]
+    if not texts:
+        raise GeminiClientError(f"Gemini APIの応答形式が想定と異なります: {result}")
+    return "".join(texts)
 
 
 def translate_to_japanese(
@@ -421,11 +434,7 @@ def translate_to_japanese(
             },
         }
         result = _post_gemini_request(url, body, api_key, timeout)
-        try:
-            text = result["candidates"][0]["content"]["parts"][0]["text"]
-        except (KeyError, IndexError) as e:
-            raise GeminiClientError(
-                f"Gemini APIの応答形式が想定と異なります: {result}") from e
+        text = text_from_result(result)
         parsed = json.loads(text)
         aligned = _align_batch_results(parsed, len(chunk))
         for (orig_idx, _), entry in zip(chunk, aligned):
@@ -1147,6 +1156,96 @@ def generate_shuujuku_item_from_question(question: str, api_key: str, model: str
     )
 
 
+# ---------------------------------------------------------------------------
+# 習熟用 — 入力した英文・表現から(2026-12-08、Web版 gemini.js から移した)
+# PC のコーチの取り込み(coach/capture.py)が使う。プロンプトは Web 版と共有。
+# ---------------------------------------------------------------------------
+SENTENCE_PROMPT_PATH = os.path.join(SHARED_DIR, "shuujuku_sentence_prompt.txt")
+PHRASE_PROMPT_PATH = os.path.join(SHARED_DIR, "shuujuku_phrase_prompt.txt")
+SHUUJUKU_MAX_EXAMPLES = 4  # 習熟用 v2 の例文の枠(build_shuujuku_v1.MAX_EXAMPLES と同じ)
+BASE_PHRASE_EXAMPLES = 3
+
+
+def _normalize_shuujuku_topic(text: str) -> str:
+    """source_topic の正規化(Web版 normalizeShuujukuTopic と同じ)。"""
+    return " ".join((text or "").strip().lower().split())
+
+
+def normalize_shuujuku_examples(raw) -> list:
+    """AIの examples を [(英文, 和訳), ...] にそろえ、4 つまでにする(Web版 normalizeShuujukuExamples と同じ)。"""
+    out = []
+    for ex in raw if isinstance(raw, list) else []:
+        pair = None
+        if isinstance(ex, (list, tuple)):
+            pair = (ex[0] if len(ex) > 0 else "", ex[1] if len(ex) > 1 else "")
+        elif isinstance(ex, dict):
+            pair = (ex.get("en") or ex.get("english") or ex.get("sentence") or "",
+                    ex.get("ja") or ex.get("jp") or ex.get("japanese") or ex.get("translation") or "")
+        elif isinstance(ex, str):
+            pair = (ex, "")
+        if not pair or not isinstance(pair[0], str) or not pair[0].strip():
+            continue
+        out.append((pair[0], pair[1] if isinstance(pair[1], str) else ""))
+    return out[:SHUUJUKU_MAX_EXAMPLES]
+
+
+def phrase_example_count(total: int) -> int:
+    """表現の数から例文の数を決める(1件→3 / 2件以上→4)。Web版 phraseExampleCount と同じ。"""
+    n = max(1, total)
+    return min(max(BASE_PHRASE_EXAMPLES, n + 2), SHUUJUKU_MAX_EXAMPLES)
+
+
+def generate_shuujuku_items_from_sentences(sentences: list, api_key: str, model: str) -> list:
+    """正しいと判定された英文から習熟用の item を 1 文 1 件で作る(Web版 generateShuujukuItemsFromSentences)。
+
+    入力文は AI の出力からではなく、渡した文字列をそのまま 1 つ目の例文に置く。
+    戻り値は sentences と同じ長さ(作れなかった件は None)。
+    """
+    def handle_chunk(chunk):
+        lines = "\n".join(f"[{i + 1}] {s}" for i, s in enumerate(chunk))
+        prompt = _fill_placeholders(_load_shared_prompt(SENTENCE_PROMPT_PATH),
+                                    count=str(len(chunk)), items=lines)
+        parsed = _extract_json_array(call_gemini(prompt, api_key, model))
+        out = []
+        for i, entry in enumerate(_align_batch_results(parsed, len(chunk))):
+            if entry is None:
+                out.append(None)
+                continue
+            sentence = chunk[i]
+            extra = entry.get("examples") if isinstance(entry.get("examples"), list) else []
+            out.append({
+                "pattern": entry.get("pattern", ""),
+                "meaning": entry.get("meaning") or None,
+                "examples": normalize_shuujuku_examples([[sentence, entry.get("sentence_ja", "")]] + extra),
+                "expl": entry.get("expl") or None,
+                "source_key": ("sentence", _normalize_shuujuku_topic(sentence)),
+                "source_label": "由来: 入力した英文",
+            })
+        return out
+
+    return _run_batches(sentences, handle_chunk)
+
+
+def generate_shuujuku_item_from_phrases(phrases: list, api_key: str, model: str) -> dict:
+    """単語・句動詞など(完全な文ではない物)をまとめて 1 枚の習熟用 item にする
+    (Web版 generateShuujukuItemFromPhrases)。source_topic は並べ替えてから連結する。"""
+    prompt = _fill_placeholders(
+        _load_shared_prompt(PHRASE_PROMPT_PATH),
+        count=str(len(phrases)),
+        items="\n".join(f"[{i + 1}] {p}" for i, p in enumerate(phrases)),
+        example_count=str(phrase_example_count(len(phrases))),
+    )
+    parsed = _extract_json(call_gemini(prompt, api_key, model))
+    return {
+        "pattern": parsed.get("pattern", ""),
+        "meaning": parsed.get("meaning") or None,
+        "examples": normalize_shuujuku_examples(parsed.get("examples")),
+        "expl": parsed.get("expl") or None,
+        "source_key": ("phrase", " | ".join(sorted(_normalize_shuujuku_topic(p) for p in phrases))),
+        "source_label": "由来: 入力した単語・表現",
+    }
+
+
 # 単語カード生成プロンプトも同じ方式で共有する。
 WORD_PROMPT_PATH = os.path.join(SHARED_DIR, "word_card_prompt.txt")
 
@@ -1262,11 +1361,7 @@ def correct_english_text(text: str, api_key: str, model: str, timeout: int = 60)
         },
     }
     result = _post_gemini_request(url, body, api_key, timeout)
-
-    try:
-        text_result = result["candidates"][0]["content"]["parts"][0]["text"]
-    except (KeyError, IndexError) as e:
-        raise GeminiClientError(f"Gemini APIの応答形式が想定と異なります: {result}") from e
+    text_result = text_from_result(result)
 
     try:
         corrections = json.loads(text_result)

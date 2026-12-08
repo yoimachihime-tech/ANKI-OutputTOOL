@@ -1,0 +1,582 @@
+"""取り込み(案ア):Google フォームの回答を、夜にカードにして AnkiWeb へ送る(2026-12-08 のユーザーの決め)。
+
+設計は coach/DESIGN.md の「取り込み」。
+- フォームの回答のタブ(config.json の capture_form.sheet_name)の、「カード化」の列が空の行を読む。
+- 種類(単語 / 表現 / 英文 / 文法の質問 / Tips)ごとに、今ある部品でカードを作る。
+- カードは「03 すきま・自分の弱点::00 あなたが追加」に入れ、札「あなたが追加::<日付>」を付ける。
+- 音声を付け、写しに取り込み、AnkiWeb へ送る。送れた後に「カード化」の列へ「済み」と書く。
+
+1 行ごとに、作った中身を %LOCALAPPDATA%\\AnkiCoach\\capture_state.json に残す。途中で止まっても、
+次の回は AI を呼び直さずに続きから進む(料金と上限のむだを防ぐ)。
+
+既定は下見(写しのコピーに取り込んで数えるだけ。シートには書かない・送らない)。
+--apply で本物に取り込んで送る。--rows-json <file> で、シートの代わりに試しの行を読む(試し用)。
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, REPO)
+import common  # noqa: E402
+
+CAPTURE_DECK = "03 すきま・自分の弱点::00 あなたが追加"
+CAPTURE_DECK_ID = 1796700000111  # 01 物語のデッキ(…101)と別の値にする
+TIPS_MODEL_ID = 1796700000010
+TIPS_MODEL_NAME = "母艦 Tips v1"
+STATE_PATH = os.path.join(common.DATA_DIR, "capture_state.json")
+STATUS_HEADER = "カード化"
+MAX_FAILS = 3
+KINDS = ("単語", "表現", "英文", "文法の質問", "Tips")
+# 音声を付ける欄(名前で決める。新しい型が来てもこの規則で拾う)
+TTS_FIELD_NAMES = {"Answer", "Example", "English"}
+TTS_FIELD_RE = re.compile(r"^I\d+Ex\d+EN$")
+
+
+# ---------------------------------------------------------------------------
+# 帳面(1 行ごとの状態)
+# ---------------------------------------------------------------------------
+def load_state() -> dict:
+    import json_store
+    data = json_store.read_json(STATE_PATH, {})
+    return data if isinstance(data, dict) else {}
+
+
+def save_state(state: dict) -> None:
+    import json_store
+    os.makedirs(common.DATA_DIR, exist_ok=True)
+    json_store.write_json(STATE_PATH, state)
+
+
+def row_key(row: dict) -> str:
+    """行を見分ける鍵(送った時刻 + 中身)。シートの並びが変わっても同じ行を指す。"""
+    raw = "\x1f".join([row.get("timestamp", ""), row.get("kind", ""), row.get("text", ""), row.get("context", "")])
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
+# シート(フォームの回答のタブ)
+# ---------------------------------------------------------------------------
+HEADER_ALIASES = {
+    "timestamp": ("タイムスタンプ", "Timestamp"),
+    "kind": ("種類",),
+    "text": ("本文",),
+    "context": ("文脈・メモ", "文脈", "メモ"),
+    "source": ("出どころ",),
+    "status": (STATUS_HEADER,),
+}
+
+
+def _col_letter(i: int) -> str:
+    s = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+class FormSheet:
+    def __init__(self, cfg: dict):
+        import sheets_writer
+        cred = os.environ.get("SHEETS_WRITER_CREDENTIALS", "")
+        if not cred:
+            raise common.CoachStop("環境変数 SHEETS_WRITER_CREDENTIALS がありません")
+        form = cfg.get("capture_form") or {}
+        self.spreadsheet_id = form.get("spreadsheet_id") or cfg.get("sheets_spreadsheet_id", "")
+        self.sheet_name = form.get("sheet_name", "")
+        if not self.spreadsheet_id or not self.sheet_name:
+            raise common.CoachStop("config.json の capture_form.sheet_name(フォームの回答のタブ)がありません")
+        self.service = sheets_writer._get_service(cred)
+
+    def _values(self) -> list:
+        res = self.service.spreadsheets().values().get(
+            spreadsheetId=self.spreadsheet_id, range=f"'{self.sheet_name}'").execute()
+        return res.get("values", [])
+
+    def read_rows(self) -> list:
+        values = self._values()
+        if not values:
+            return []
+        headers = values[0]
+        idx = {}
+        for key, names in HEADER_ALIASES.items():
+            for n in names:
+                if n in headers:
+                    idx[key] = headers.index(n)
+                    break
+        for need in ("kind", "text"):
+            if need not in idx:
+                raise common.CoachStop(f"フォームの回答のタブに「{HEADER_ALIASES[need][0]}」の列がありません: {headers}")
+        if "status" not in idx:
+            idx["status"] = len(headers)
+            self._write_cell(0, idx["status"], STATUS_HEADER)
+        self.idx = idx
+        rows = []
+        for n, raw in enumerate(values[1:], start=1):
+            cell = lambda k: (raw[idx[k]] if k in idx and idx[k] < len(raw) else "").strip()  # noqa: E731
+            if not cell("text") and not cell("kind"):
+                continue
+            rows.append({"sheet_row": n, "timestamp": cell("timestamp"), "kind": cell("kind"),
+                         "text": cell("text"), "context": cell("context"), "source": cell("source"),
+                         "status": cell("status")})
+        return rows
+
+    def _write_cell(self, row0: int, col0: int, value: str) -> None:
+        rng = f"'{self.sheet_name}'!{_col_letter(col0)}{row0 + 1}"
+        self.service.spreadsheets().values().update(
+            spreadsheetId=self.spreadsheet_id, range=rng, valueInputOption="RAW",
+            body={"values": [[value]]}).execute()
+
+    def write_status(self, rows_by_key: dict) -> int:
+        """行を鍵で探し直してから書く(読んだ後に行が増えても、別の行に書かない)。"""
+        current = {row_key(r): r for r in self.read_rows()}
+        n = 0
+        for key, text in rows_by_key.items():
+            r = current.get(key)
+            if r:
+                self._write_cell(r["sheet_row"], self.idx["status"], text)
+                n += 1
+        return n
+
+
+# ---------------------------------------------------------------------------
+# 種類ごとに中身を作る(AI を呼ぶ)
+# ---------------------------------------------------------------------------
+def correction_to_raw_row(c: dict, row_id: str) -> dict:
+    """添削の結果を、sheets_reader.fetch_pending_rows の行の形にする(DailyConversation のカード用)。"""
+    def to_int(v):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return None
+    sim = c.get("similar_expressions") or []
+    return {"id": row_id, "original": c.get("original", ""), "corrected": c.get("corrected", ""),
+            "explanation": c.get("explanation", ""), "category": c.get("category", ""),
+            "similar_en_list": [s.get("expression", "") for s in sim if s.get("expression")],
+            "similar_ja_list": [s.get("note", "") for s in sim if s.get("note")],
+            "grammar_score": to_int(c.get("grammar_score")),
+            "naturalness_score": to_int(c.get("naturalness_score")),
+            "comprehensibility_score": to_int(c.get("comprehensibility_score")),
+            "score_comment": c.get("score_comment", "")}
+
+
+def generate_for_row(row: dict, cfg: dict, sheet, apply: bool) -> dict:
+    """1 行から作る中身(JSON にできる形)。{"word": [...], "shuujuku": [...], "grammar": [...],
+    "daily_rows": [...], "tips": [...]}。作れなければ例外。"""
+    import gemini_client as gc
+    key, model = cfg.get("gemini_api_key", ""), cfg.get("gemini_model") or "gemini-flash-latest"
+    kind, text, ctx = row["kind"], row["text"], row["context"]
+    out = {}
+    if kind not in KINDS:
+        raise ValueError(f"種類「{kind}」が分かりません({' / '.join(KINDS)} のどれか)")
+    if not text:
+        raise ValueError("本文が空です")
+    if kind == "単語":
+        res = gc.generate_vocab_cards_from_words([(text, ctx)], key, model)
+        if not res or res[0] is None:
+            raise ValueError("単語カードを作れませんでした")
+        out["word"] = [res[0]]
+    elif kind == "表現":
+        phrases = [p.strip() for p in text.splitlines() if p.strip()]
+        out["shuujuku"] = [gc.generate_shuujuku_item_from_phrases(phrases, key, model)]
+    elif kind == "文法の質問":
+        q = text if not ctx else f"{text}\n(文脈: {ctx})"
+        out["grammar"] = gc.generate_grammar_multi_items_from_question(q, key, model)
+    elif kind == "Tips":
+        memo = ctx or (gc.translate_to_japanese([text], key, model)[0] or "")
+        out["tips"] = [{"english": text, "memo": memo, "source": row.get("source", "")}]
+    elif kind == "英文":
+        corrections = gc.correct_english_text(text, key, model)
+        good = [c.get("original", "") for c in corrections if c.get("category") == "誤りなし" and c.get("original")]
+        bad = [c for c in corrections if c.get("category") != "誤りなし"]
+        if good:
+            items = gc.generate_shuujuku_items_from_sentences(good, key, model)
+            # 作れなかった文を黙って捨てない(2026-12-08 の見直し)。添削結果への追記より前で止めるので、
+            # やり直しても追記は二重にならない。
+            if len(items) != len(good) or any(i is None for i in items) or getattr(items, "batch_error", ""):
+                raise ValueError("正しい英文のカードを作れなかった文があります")
+            out["shuujuku"] = list(items)
+        if bad:
+            import uuid
+            if apply:
+                import sheets_writer
+                ids = sheets_writer.append_correction_rows(
+                    sheet.spreadsheet_id, cfg.get("sheets_sheet_name", "添削結果"), bad,
+                    os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
+            else:
+                ids = [f"preview-{uuid.uuid4()}" for _ in bad]
+            out["daily_rows"] = [correction_to_raw_row(c, i) for c, i in zip(bad, ids)]
+        if not any(out.values()):
+            raise ValueError("英文のカードを作れませんでした")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# .apkg を組み立てる
+# ---------------------------------------------------------------------------
+TIPS_CSS = """
+.card{background:#0b1220;color:#e8eefa;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;
+ margin:0;padding:18px 16px;text-align:left}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#0d2420;background:#8fd3c1;border-radius:12px;padding:3px 10px}
+.en{margin-top:16px;border-radius:18px;background:#16203a;padding:18px;font-size:20px;line-height:1.6}
+.src{margin-top:10px;font-size:12px;color:#9fb0cc}
+.memo{margin-top:14px;border-radius:18px;background:#16203a;padding:16px;font-size:16px;line-height:1.8;color:#c7d3ea}
+hr#answer{border:none;height:0;margin:0}
+"""
+TIPS_FRONT = '<span class="tag">03 Tips</span><div class="en">{{English}}</div>{{#Source}}<div class="src">出どころ:{{Source}}</div>{{/Source}}'
+TIPS_BACK = '{{FrontSide}}<hr id="answer"><div class="memo">{{Memo}}</div>'
+
+
+def tips_model():
+    import genanki
+    return genanki.Model(
+        TIPS_MODEL_ID, TIPS_MODEL_NAME,
+        fields=[{"name": "English"}, {"name": "Memo"}, {"name": "Source"}],
+        templates=[{"name": "表 英語 → 裏 メモ", "qfmt": TIPS_FRONT, "afmt": TIPS_BACK}],
+        css=TIPS_CSS)
+
+
+def next_shuujuku_num(col) -> int:
+    import build_shuujuku_v1 as bs
+    m = col.models.get(bs.MODEL_ID)
+    if not m:
+        return 1
+    num_idx = [f["name"] for f in m["flds"]].index("Num")
+    best = 0
+    for flds in col.db.list("select flds from notes where mid = ?", bs.MODEL_ID):
+        digits = re.sub(r"\D", "", flds.split("\x1f")[num_idx])
+        if digits:
+            best = max(best, int(digits))
+    return best + 1
+
+
+def build_apkg(entries: list, col, out_path: str, day: str) -> dict:
+    """entries: [(row, made)]。中身を全部 1 つのデッキ(CAPTURE_DECK)にまとめた .apkg を書く。"""
+    import genanki
+    import deck_names
+    deck_names.apply()
+    import card_defs
+    import card_def_builder
+    import grammar_multi_builder
+    import build_shuujuku_v1
+    import deck_builder
+
+    card_defs.seed_default_word_def_if_missing()
+    target = genanki.Deck(CAPTURE_DECK_ID, CAPTURE_DECK)
+    tag = f"あなたが追加::{day}"
+    counts = {}
+    shu_num = next_shuujuku_num(col)
+    tmodel = tips_model()
+
+    def take(deck, label):
+        for note in deck.notes:
+            note.tags = list(note.tags or []) + [tag]
+            target.add_note(note)
+        counts[label] = counts.get(label, 0) + len(deck.notes)
+
+    for _row, made in entries:
+        if made.get("word"):
+            take(card_def_builder.build_deck_from_def(card_defs.get_def("word"), made["word"]), "単語")
+        if made.get("shuujuku"):
+            items = [dict(i, source_key=tuple(i["source_key"])) for i in made["shuujuku"]]
+            take(build_shuujuku_v1.build_deck(items, start_num=shu_num), "習熟用")
+            shu_num += len(items)
+        if made.get("grammar"):
+            take(grammar_multi_builder.build_deck(made["grammar"]), "文法")
+        if made.get("daily_rows"):
+            deck, _ = deck_builder.build_deck_and_row_map(made["daily_rows"])
+            take(deck, "添削")
+        for t in made.get("tips") or []:
+            note = genanki.Note(model=tmodel, fields=[t["english"], t["memo"], t.get("source", "")],
+                                guid=genanki.guid_for("mokan-tips", t["english"].strip().lower()), tags=[tag])
+            target.add_note(note)
+            counts["Tips"] = counts.get("Tips", 0) + 1
+    genanki.Package(target).write_to_file(out_path)
+    return counts
+
+
+def add_audio(apkg_in: str, apkg_out: str, cfg: dict) -> int:
+    """今の TTS の設定で、決まった欄に音声を付けて書き出す(PC 版・ローカルの TTS ツールと同じ部品)。"""
+    import tts_core
+    voice = cfg.get("voice", "")
+    api_key = tts_core.tts_api_key_for_voice(voice, cfg)
+    if not api_key:
+        raise common.CoachStop("音声の API キーがありません(config.json)")
+    work = tempfile.mkdtemp(prefix="capture_tts_")
+    col = tts_core.load_collection(apkg_in, os.path.join(work, "c.anki2"))
+    done = 0
+    try:
+        for nt in col.models.all():
+            if not col.find_notes(f'note:"{nt["name"]}"'):
+                continue
+            idx = [i for i, f in enumerate(nt["flds"]) if f["name"] in TTS_FIELD_NAMES or TTS_FIELD_RE.match(f["name"])]
+            if not idx:
+                continue
+            transform = tts_core.default_source_transform(nt["name"], bool(cfg.get("exclude_japanese_sentences")))
+            todo, _, _, _ = tts_core.analyze_targets(col, nt["name"], idx, False, source_transform=transform)
+            if not todo:
+                continue
+            res = tts_core.generate_tts_for_collection(
+                col, nt["name"], todo, api_key=api_key, voice=voice, lang=cfg.get("language_code", "en-US"),
+                gap_seconds=float(cfg.get("sentence_gap") or 0), bitrate=int(cfg.get("mp3_bitrate") or 64),
+                per_sentence=bool(cfg.get("per_sentence_tags")), force_regen=False,
+                volume_gain_db=float(cfg.get("volume_gain_db") or 0), source_transform=transform,
+                log=lambda m: None)
+            done += res.processed
+        tts_core.export_collection(col, apkg_out)
+    finally:
+        col.close(downgrade=False)
+        shutil.rmtree(work, ignore_errors=True)
+    return done
+
+
+# ---------------------------------------------------------------------------
+# 取り込みの後
+# ---------------------------------------------------------------------------
+def place_new_cards(col, before_ids: set) -> list:
+    """取り込みで増えた新規のカードを、00 あなたが追加 の中で今までの後ろに並べる(送った順)。"""
+    did = col.decks.id_for_name(CAPTURE_DECK)
+    new = col.db.list(f"select id from cards where did = ? and type = 0 order by nid, ord", did)
+    added = [c for c in new if c not in before_ids]
+    if added:
+        old = [c for c in new if c in before_ids]
+        start = (col.db.scalar(f"select max(due) from cards where id in ({','.join(map(str, old))})") + 1) if old else 1
+        col.sched.reposition_new_cards(added, starting_from=start, step_size=1, randomize=False, shift_existing=False)
+    return added
+
+
+def snapshot(col) -> dict:
+    return {"cards": col.card_count(), "notes": col.note_count(),
+            "revlog": col.db.scalar("select count() from revlog"), "scm": col.db.scalar("select scm from col")}
+
+
+def verify(col, before: dict, added: list, expect_notes: int, tag: str) -> list:
+    after = snapshot(col)
+    p = []
+    if after["revlog"] != before["revlog"]:
+        p.append(f"学習の記録 {before['revlog']} → {after['revlog']}")
+    if after["scm"] != before["scm"]:
+        p.append("全同期の印が進んだ")
+    if after["notes"] - before["notes"] > expect_notes:
+        p.append(f"ノートが見込み {expect_notes} より多く増えた({after['notes'] - before['notes']})")
+    if added:
+        q = ",".join(map(str, added))
+        did = col.decks.id_for_name(CAPTURE_DECK)
+        outside = col.db.scalar(f"select count() from cards where id in ({q}) and did <> ?", did)
+        if outside:
+            p.append(f"00 あなたが追加 の外のカード {outside}")
+        untagged = col.db.scalar(
+            f"select count() from notes where id in (select nid from cards where id in ({q})) and tags not like ?", f"%{tag}%")
+        if untagged:
+            p.append(f"札の無いノート {untagged}")
+    return p
+
+
+# ---------------------------------------------------------------------------
+# フォームの設定(1 回だけ)
+# ---------------------------------------------------------------------------
+PREFILL_MARKS = {"text": "HONBUN", "context": "BUNMYAKU", "source": "DEDOKORO"}
+
+
+def parse_prefill_link(link: str) -> dict:
+    """フォームの「事前入力した URL を取得」で、本文 = HONBUN・文脈・メモ = BUNMYAKU・出どころ = DEDOKORO と
+    入れて作ったリンクから、フォームの URL と欄の番号(entry.N)を読み取る。"""
+    from urllib.parse import parse_qsl, urlsplit, urlunsplit
+    parts = urlsplit(link.strip())
+    if "docs.google.com" not in parts.netloc or "/forms/" not in parts.path:
+        raise ValueError("Google フォームのリンクではありません")
+    found = {}
+    for k, v in parse_qsl(parts.query):
+        for name, mark in PREFILL_MARKS.items():
+            if v.strip().upper() == mark and k.startswith("entry."):
+                found[name] = k
+    missing = [PREFILL_MARKS[n] for n in PREFILL_MARKS if n not in found]
+    if missing:
+        raise ValueError(f"目印の語 {' / '.join(missing)} がリンクに見つかりません(事前入力で入れてからリンクを取ってください)")
+    return {"url": urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")), "entries": found}
+
+
+def set_form(link: str, sheet_name: str) -> None:
+    import tts_core
+    form = parse_prefill_link(link)
+    cfg = tts_core.load_config()
+    cfg["capture_form"] = dict(cfg.get("capture_form") or {}, **form, sheet_name=sheet_name)
+    tts_core.save_config(cfg)
+    common.log(f"取り込みのフォームを設定しました: 欄 {form['entries']} / 回答のタブ「{sheet_name}」")
+
+
+# ---------------------------------------------------------------------------
+def main() -> None:
+    if sys.stdout is not None:  # タスク スケジューラの pythonw では画面が無い(記録は coach.log へ)
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--rows-json", help="試し用: シートの代わりにこの JSON の行を読む(送らない)")
+    ap.add_argument("--no-audio", action="store_true", help="試し用: 音声を付けない")
+    ap.add_argument("--set-form", metavar="LINK", help="フォームの事前入力のリンクを読んで config.json に書く(1 回だけ)")
+    ap.add_argument("--sheet-name", default="フォームの回答 1", help="--set-form と使う: 回答のタブの名前")
+    args = ap.parse_args()
+    if args.set_form:
+        try:
+            set_form(args.set_form, args.sheet_name)
+        except ValueError as e:
+            common.fail(str(e))
+        return
+    if args.apply and args.rows_json:
+        common.fail("--rows-json は下見だけで使えます")
+
+    import tts_core
+    import gemini_client
+    cfg = tts_core.load_config()
+    gemini_client.FALLBACK_MODEL = cfg.get("gemini_fallback_model", gemini_client.DEFAULT_FALLBACK_MODEL)
+    gemini_client.ON_MODEL_FALLBACK = lambda a, b, r: common.log(f"AI のモデルを {a} から {b} へ切り替えました({r})")
+    day = _dt.date.today().isoformat()
+    state = {} if args.rows_json else load_state()
+
+    sheet = None
+    if args.rows_json:
+        with open(args.rows_json, encoding="utf-8") as f:
+            rows = json.load(f)
+        for i, r in enumerate(rows, start=1):
+            r.setdefault("sheet_row", i)
+            r.setdefault("status", "")
+    else:
+        try:
+            sheet = FormSheet(cfg)
+            rows = sheet.read_rows()
+        except common.CoachStop as e:
+            common.fail(str(e))
+            return
+
+    # 1. 作る行を選ぶ(済み・止めの行は飛ばす)
+    todo = []
+    for r in rows:
+        k = row_key(r)
+        st = state.get(k, {})
+        if r["status"].startswith(("済み", "止め")) or st.get("done"):
+            continue
+        if st.get("fails", 0) >= MAX_FAILS:
+            continue
+        todo.append((k, r))
+    common.log(f"取り込み: フォームの行 {len(rows)} / これから作る {len(todo)}")
+    if not todo:
+        return
+
+    # 2. 中身を作る(帳面にあれば使う)
+    entries, failed = [], {}
+    for k, r in todo:
+        st = state.setdefault(k, {})
+        if not st.get("made"):
+            try:
+                st["made"] = generate_for_row(r, cfg, sheet, args.apply)
+            except Exception as e:  # noqa: BLE001 — 1 行の失敗で全体を止めない
+                st["fails"] = st.get("fails", 0) + 1
+                word = "止め" if st["fails"] >= MAX_FAILS else f"失敗({st['fails']} 回目)"
+                failed[k] = f"{word}: {e}"[:300]
+                common.log(f"  {r['kind']} 「{r['text'][:30]}」: {failed[k]}")
+                continue
+            if args.apply:
+                save_state(state)
+        entries.append((r, st["made"]))
+        common.log(f"  {r['kind']} 「{r['text'][:30]}」: 作りました")
+
+    if args.apply and failed and sheet:
+        sheet.write_status(failed)
+        save_state(state)
+    if not entries:
+        return
+
+    # 3. 組み立て → 音声 → 取り込み
+    work = tempfile.mkdtemp(prefix="capture_")
+    auth = None if not args.apply else common.load_auth()
+    col = common.open_col()
+    try:
+        if auth:
+            col, _ = common.sync(col, auth)
+        raw = os.path.join(work, "capture_raw.apkg")
+        counts = build_apkg(entries, col, raw, day)
+        expect_notes = sum(counts.values())
+        common.log(f"組み立て: {counts}")
+        final = raw
+        if not args.no_audio:
+            final = os.path.join(work, "capture.apkg")
+            common.log(f"音声: {add_audio(raw, final, cfg)} 欄")
+
+        import import_apkg
+        target = col
+        if not args.apply:
+            col.close(downgrade=False)
+            tmp = os.path.join(work, "preview.anki2")
+            shutil.copy2(common.COL_PATH, tmp)
+            from anki.collection import Collection
+            target = col = Collection(tmp)
+        dst = None
+        if auth:
+            col, dst = common.backup(col, "before_capture")
+            target = col
+        try:
+            before = snapshot(target)
+            did = target.decks.id_for_name(CAPTURE_DECK)
+            before_ids = set(target.db.list("select id from cards where did = ?", did)) if did else set()
+            res = import_apkg.do_import(target, final)
+            common.log(f"取り込み: {res}")
+            added = place_new_cards(target, before_ids)
+            problems = verify(target, before, added, expect_notes, f"あなたが追加::{day}")
+            if res.get("全同期の印が進んだ"):
+                problems.append("取り込みで全同期の印が進んだ")
+            if problems:
+                raise common.CoachStop("確かめで食い違い(送っていない): " + " / ".join(problems))
+            common.log(f"確かめ OK: 新しいカード {len(added)} 枚")
+        except BaseException:
+            if dst:
+                col.close(downgrade=False)
+                import tidy_cards
+                tidy_cards.restore(dst)
+                col = common.open_col()
+            raise
+        if not args.apply:
+            common.log(f"下見だけです(--apply で送ります)。下見の写し: {target.path}")
+            return
+
+        # 4. 送る → 送れた後に印
+        col, _ = common.sync(col, auth)
+        common.sync_media(col, auth)
+        pending = col.db.scalar("select count() from cards where usn = -1") + col.db.scalar("select count() from notes where usn = -1")
+        if pending:
+            raise common.CoachStop(f"送っていない行が {pending} 残った")
+        done_text = {}
+        daily_ids = []
+        for (r, made) in entries:
+            k = row_key(r)
+            state[k]["done"] = True
+            n = sum(len(made.get(x) or []) for x in ("word", "shuujuku", "grammar", "daily_rows", "tips"))
+            done_text[k] = f"済み {_dt.datetime.now():%Y-%m-%d %H:%M} / ノート {n}"
+            daily_ids += [d["id"] for d in made.get("daily_rows") or []]
+        save_state(state)
+        sheet.write_status(done_text)
+        if daily_ids:
+            import sheets_writer
+            sheets_writer.mark_rows_as_exported(cfg["sheets_spreadsheet_id"], cfg.get("sheets_sheet_name", "添削結果"),
+                                                daily_ids, os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
+        common.log(f"AnkiWeb へ送りました({len(entries)} 行)。iPhone で同期すると 03 の先頭に出ます。")
+    except common.CoachStop as e:
+        common.fail(str(e))
+    finally:
+        col.close(downgrade=False)
+        if args.apply:
+            shutil.rmtree(work, ignore_errors=True)  # 下見は写しを残す(描いて確かめるため)
+
+
+if __name__ == "__main__":
+    main()

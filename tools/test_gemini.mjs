@@ -387,5 +387,30 @@ console.log('\n[6] 選んだモデルが使えないときの予備のモデル(
   }
 }
 
+console.log('\n[7] 答えが 2 つ以上の parts に分かれて返る(2026-12-08、8 回に 1 回起きた)');
+{
+  const { textFromResponse } = await import(new URL('../docs/lib/gemini.js', import.meta.url));
+  // 実際に返った形: 答えの途中で parts が分かれる。parts[0] だけを読むと JSON が途中で切れていた。
+  const data = { candidates: [{ content: { parts: [
+    { text: '[\n {\n  "index": 1,\n  "reading": "/skaʊld/",\n' },
+    { text: '  "meaning": "顔をしかめた"\n }\n]' },
+  ] }, finishReason: 'STOP' }] };
+  const text = textFromResponse(data);
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed[0].meaning === '顔をしかめた') ok('全部の parts をつなげて読む');
+    else fail('つなげた結果の中身が違う');
+  } catch (e) { fail(`つなげた文が JSON として読めない: ${e.message}`); }
+  const withThought = { candidates: [{ content: { parts: [
+    { text: '考えの途中', thought: true }, { text: '{"a":1}' },
+  ] } }] };
+  if (textFromResponse(withThought) === '{"a":1}') ok('考えの途中(thought)の部分は除く');
+  else fail('thought の部分まで混ぜた');
+  try {
+    textFromResponse({ candidates: [{ content: { parts: [] } }] });
+    fail('文の無い答えは例外にするべき');
+  } catch (e) { if (e instanceof GeminiError) ok('文の無い答えは例外'); else fail(`別の例外: ${e}`); }
+}
+
 console.log(`\n${failures === 0 ? '✅ 全テスト成功' : `❌ ${failures} 件失敗`}`);
 process.exit(failures === 0 ? 0 : 1);
