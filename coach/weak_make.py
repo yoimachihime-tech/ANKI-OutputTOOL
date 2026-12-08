@@ -3,7 +3,7 @@
 - 種類の表 kinds.json:種類 → 頼みの文・面の並び。取り込みの種類 → 型(routes)。
 - 頼みの文は coach/prompts/ の下(読み込みは gemini_client と同じ作り = {{name}} の差し込み)。
 - 答えは構造化出力。答えの形(スキーマ)は面の形の表(FORM_SCHEMAS)から組む = 新しい種類はコードを直さずに足せる。
-- 関所(weak_gates):K6 は AI を呼ぶ前。面の関所で落ちた面だけを 1 回作り直し、まだ落ちる面は外す。
+- 関所(weak_gates):K6(大小・句読点・空白だけの直し)は AI を呼ぶ前。面の関所で落ちた面だけを 1 回作り直し、まだ落ちる面は外す。
 """
 from __future__ import annotations
 
@@ -40,10 +40,21 @@ def load_table(path: str = None) -> dict:
                 raise ValueError(f"kinds.json: 種類「{name}」の面の形「{form}」がありません")
         if not 1 <= len(k["faces"]) <= 4:
             raise ValueError(f"kinds.json: 種類「{name}」の面が 1〜4 でない")
+    records = t.get("records", {})
+    for name, r in records.items():
+        if name in t["kinds"] or name == OLD:
+            raise ValueError(f"kinds.json: 記録の行き先「{name}」が種類と同じ名前")
+        if not (isinstance(r, dict) and r.get("file")):
+            raise ValueError(f"kinds.json: 記録の行き先「{name}」に file がありません")
     for src, dst in t.get("routes", {}).items():
-        if dst != OLD and dst not in t["kinds"]:
-            raise ValueError(f"kinds.json: 経路「{src}」の行き先「{dst}」が種類にありません")
+        if dst != OLD and dst not in t["kinds"] and dst not in records:
+            raise ValueError(f"kinds.json: 経路「{src}」の行き先「{dst}」が種類にも記録にもありません")
     return t
+
+
+def record_dest(to: str, table: dict):
+    """行き先が「記録だけ」の物(表の records)なら、その書き先 {file}。違えば None(2026-12-08 夜 U1)。"""
+    return table.get("records", {}).get(to)
 
 
 def route(capture_kind: str, table: dict) -> str:
@@ -114,6 +125,11 @@ def normalize_face(form: str, raw, seed: str):
             if not v:
                 return None
             face[k] = v
+    if form == "discriminate" and face["answer"] not in face["choices"]:
+        # 答えの大小が選択肢と違う(do と Do)と描く所で落ちる(見直し S1)。大小を無視して合う選択肢の文字にそろえる
+        same = [c for c in face["choices"] if c.lower() == face["answer"].lower()]
+        if same:
+            face["answer"] = same[0]
     if form == "discriminate":
         # 答えの位置が偏らないように、鍵から決まる並びにする(呼ぶたびに変わらない)
         face["choices"] = sorted(face["choices"], key=lambda c: hashlib.sha1((seed + "\x1f" + c).encode("utf-8")).hexdigest())
@@ -123,6 +139,7 @@ def normalize_face(form: str, raw, seed: str):
 def face_problems(faces: list, original: str = "") -> dict:
     """faces: [(形, 面 or None)]。{位置: [理由]}。"""
     import weak_gates as g
+    import weak_type as wt
     probs = {}
     for i, (_form, f) in enumerate(faces):
         if f is None:
@@ -130,7 +147,8 @@ def face_problems(faces: list, original: str = "") -> dict:
             continue
         try:
             r = g.check_face(f)
-        except (KeyError, ValueError, TypeError) as e:
+            wt.FORMS[f["form"]](f)  # 試しに描く(描けない面は形の崩れ。見直し S1)
+        except (KeyError, ValueError, TypeError, IndexError) as e:
             r = [f"形が崩れている({e})"]
         if r:
             probs[i] = r
@@ -142,7 +160,7 @@ def face_problems(faces: list, original: str = "") -> dict:
 
 
 def small_fix(original: str, corrected: str) -> str:
-    """K6(小さい直し)に当たれば理由。AI を呼ぶ前に見る。"""
+    """K6(大小・句読点・空白だけの直し)に当たれば理由。AI を呼ぶ前に見る。小さい直しの数えは取り込み(capture)。"""
     import weak_gates as g
     if not (original and corrected):
         return ""
@@ -196,9 +214,15 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
         faces.pop(i)
     if not faces:
         raise ValueError("関所で全部の面が落ちました: " + " / ".join(f"{f}: {' '.join(r)}" for f, r in dropped))
-    return {"key": _clean(raw.get("key")) or guid_src[:30], "kind": kind, "why": _clean(raw.get("why")),
+    item = {"key": _clean(raw.get("key")) or guid_src[:30], "kind": kind, "why": _clean(raw.get("why")),
             "detail": _clean(raw.get("detail")), "source": source, "faces": [f for _form, f in faces],
             "original": original, "guid_src": guid_src, "redone": redone, "dropped": dropped}
+    try:
+        import weak_type as wt
+        wt.note_fields(item)  # 組み立ての前に試しに描く。落ちたらこの行の失敗(ほかの行は続く。見直し S1)
+    except (KeyError, ValueError, TypeError, IndexError) as e:
+        raise ValueError(f"作った中身をカードに描けませんでした: {e}") from e
+    return item
 
 
 # ---------------------------------------------------------------------------

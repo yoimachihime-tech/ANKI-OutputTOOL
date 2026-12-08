@@ -12,7 +12,7 @@ import weak_type as wt
 LIMITS = {
     "front_chars": {"discriminate": 140, "blank": 120, "say": 160, "meaning": 120},  # K2
     "blank_max_words": 3,  # K3
-    "small_fix_chars": 2,  # K6:元の文と直した文の違いがこの文字数以下ならカードにしない
+    "small_fix_chars": 2,  # K6:元の文と直した文の違い(大小・句読点を除く)がこの文字数以下 = 小さい直し(数えて決める)
     "same_sentence_ratio": 0.85,  # K4:これ以上似た文は「同じ文」
 }
 WORD_RE = re.compile(r"[A-Za-z']+")
@@ -109,10 +109,38 @@ def check_item(item: dict) -> dict:
             if any(_similar(s, t) for t in seen):
                 out.setdefault(n, []).append("K4 ほかの面と同じ文")
             seen.append(s)
-    # K6 小さい直しはカードにしない(あなたの文だけ)
-    if item.get("original") and item.get("corrected"):
-        diff = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in
-                   difflib.SequenceMatcher(None, item["original"], item["corrected"]).get_opcodes() if op != "equal")
-        if diff <= LIMITS["small_fix_chars"]:
-            out.setdefault(0, []).append(f"K6 直しが {diff} 文字だけ")
+    # K6 大小・句読点・空白だけの直しはカードにしない(あなたの文だけ)。小さい直しは取り込みが数えて決める(fix_kind)
+    if fix_kind(item.get("original", ""), item.get("corrected", "")) == "same":
+        out.setdefault(0, []).append("K6 大小・句読点・空白だけの直し")
     return out
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[\W_]+", "", (text or "").lower())
+
+
+def _plain(text: str) -> str:
+    """大小・句読点を外し、空白を 1 つにした文(直しの文字数を数える元)。"""
+    return " ".join(re.sub(r"[^\w\s']+", " ", (text or "").lower()).split())
+
+
+def fix_kind(original: str, corrected: str) -> str:
+    """直しの分け(2026-12-08 夜 S2)。"same" = 大小・句読点・空白だけ / "small" = 違いが small_fix_chars 文字以下 /
+    "" = 大きい直し(または元か直しが空)。"""
+    if not (original and corrected):
+        return ""
+    if _letters(original) == _letters(corrected):
+        return "same"
+    a, b = _plain(original), _plain(corrected)
+    diff = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in
+               difflib.SequenceMatcher(None, a, b).get_opcodes() if op != "equal")
+    return "small" if diff <= LIMITS["small_fix_chars"] else ""
+
+
+def slip_pair(original: str, corrected: str) -> tuple:
+    """小さい直しの「直す前の語 → 直した後の語」(大小を無視した語の並びの違う所。2 か所以上は / でつなぐ)。"""
+    a, b = _words(original), _words(corrected)
+    segs = [(" ".join(a[i1:i2]), " ".join(b[j1:j2]))
+            for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b).get_opcodes() if op != "equal"]
+    return (" / ".join(x for x, _y in segs), " / ".join(y for _x, y in segs))
+

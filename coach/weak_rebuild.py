@@ -1,7 +1,7 @@
 """03 で何度も忘れたカードを、新しい型「母艦 弱点 v1」で作り直す(夜の組。設計書「03 の作り直し」)。
 
-- 03 とその下の、保留でないカードのうち、忘れ(lapses)が 3 以上(弱点の型は開けた面 = 面 2 以降で 2 以上)。
-- 1 日 2 ノートまで(その日に作り直した数は、元のノートの札「母艦::作り直し済み::<日付>」で数える)。
+- 03 とその下(フィルターデッキに入っているカードは家のデッキで数える)の、保留でないカードのうち、忘れ(lapses)が 3 以上(弱点の型は開けた面 = 面 2 以降で 2 以上)。
+- 1 日 8 ノートまで(表 weak_rules.json の max_per_day。その日 = Anki の日・区切り 4 時。数は元のノートの札「母艦::作り直し済み::<日付>」で数える)。
 - 元の型ごとの種類と読む欄は表 weak_rules.json の rebuild.sources(新しい型も 1 行で足せる)。表に無い型は飛ばす。
 - 新しいノートは元のカードと同じデッキへ・札「母艦::作り直し」。元のノートは消さず、全カードを保留にして
   札「母艦::作り直し済み」を付ける(判定の時にまとめて聞く)。型の付け替えはしない(全同期になるため)。
@@ -47,8 +47,15 @@ def save_state(state: dict, path: str = None) -> None:
 
 
 def row03_dids(col) -> dict:
+    """03 とその下の家のデッキ(フィルターデッキは除く = 新しいノートの行き先にしない。見直し D)。"""
     did, name = common.row_deck(col, "03")
-    return {d.id: d.name for d in col.decks.all_names_and_ids() if d.id == did or d.name.startswith(name + "::")}
+    return {d.id: d.name for d in col.decks.all_names_and_ids()
+            if (d.id == did or d.name.startswith(name + "::")) and not col.decks.get(d.id).get("dyn")}
+
+
+def anki_day(col) -> str:
+    """Anki の日(区切りの時刻 = 既定 4 時。col.sched.today と同じ日)の日付。夜 0〜4 時は前の日(見直し F)。"""
+    return _dt.date.fromtimestamp(col.sched.day_cutoff - 86400).isoformat()
 
 
 def has_tag(tags: str, tag: str) -> bool:
@@ -66,9 +73,11 @@ def candidates(col, rules: dict, state: dict) -> list:
     dids = row03_dids(col)
     q = ",".join(map(str, dids))
     best = {}
+    # 家のデッキ(フィルターデッキに入っているカードは odid)で数える(見直し D)
     for cid, nid, did, ord_, lapses, queue, mid, tags, guid in col.db.all(
-            f"select c.id, c.nid, c.did, c.ord, c.lapses, c.queue, n.mid, n.tags, n.guid from cards c "
-            f"join notes n on n.id = c.nid where c.did in ({q})"):
+            f"select c.id, c.nid, case when c.odid then c.odid else c.did end, c.ord, c.lapses, c.queue, n.mid, n.tags, "
+            f"n.guid from cards c join notes n on n.id = c.nid "
+            f"where (case when c.odid then c.odid else c.did end) in ({q})"):
         if queue == -1 or has_tag(tags, rb["tag_old"]):
             continue
         m = col.models.get(mid)
@@ -82,6 +91,8 @@ def candidates(col, rules: dict, state: dict) -> list:
             continue
         if state.get(guid, {}).get("fails", 0) >= rb.get("max_fails", 3):
             continue
+        if col.db.scalar("select 1 from notes where guid = ?", new_guid(guid)):
+            continue  # 作り直したノートがもうある(前の回が取り込みの後で止まった等)。AI を呼ぶ前に外す(見直し C)
         if nid not in best or lapses > best[nid]["lapses"]:
             best[nid] = {"nid": nid, "cid": cid, "did": did, "deck": dids[did], "model": m["name"],
                          "lapses": lapses, "guid": guid}
@@ -251,7 +262,7 @@ def main() -> None:
     cfg = tts_core.load_config()
     gemini_client.FALLBACK_MODEL = cfg.get("gemini_fallback_model", gemini_client.DEFAULT_FALLBACK_MODEL)
     rules = weak_open.load_rules()
-    day = args.today or _dt.date.today().isoformat()
+    day = args.today  # 無ければ同期の後に Anki の日(区切り 4 時)で決める(見直し F)
     state = load_state() if args.apply and not args.col else {}
     if args.col:
         from anki.collection import Collection
@@ -264,6 +275,7 @@ def main() -> None:
     try:
         if auth:
             col, _ = common.sync(col, auth)
+        day = day or anki_day(col)
         picks, n_all, done = pick(col, rules, state, day)
         common.log(f"03 の作り直し: 候補 {n_all} ノート・今日もう {done}・今夜 {len(picks)}"
                    f"(1 日 {rules['rebuild']['max_per_day']} まで)")

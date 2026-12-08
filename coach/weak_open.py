@@ -105,7 +105,8 @@ def check(col, before: tuple, opens: list, rules: dict) -> list:
     if after != want:
         p.append(f"数(カード・ノート・記録・全同期の印)が {want} のはずが {after}")
     for nid, n in opens:
-        decks = col.db.all("select ord, did from cards where nid = ?", nid)
+        # 家のデッキで比べる(フィルターデッキに入っている面は odid が家。見直し A)
+        decks = col.db.all("select ord, case when odid then odid else did end from cards where nid = ?", nid)
         d = dict(decks)
         if n - 1 not in d:
             p.append(f"ノート {nid} の面 {n} のカードが無い")

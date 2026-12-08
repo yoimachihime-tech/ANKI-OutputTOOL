@@ -90,7 +90,7 @@ def mk(script, kind="文法の取り違え", **kw):
 
 def t_table():
     print("--- 種類の表と経路")
-    want = {"単語": "今の型", "表現": "表現", "英文の正しい文": "今の型", "英文の誤り": "あなたの英文の誤り",
+    want = {"単語": "今の型", "表現": "表現", "英文の正しい文": "記録だけ", "英文の誤り": "あなたの英文の誤り",
             "文法の質問": "文法の取り違え", "Tips": "今の型", "表に無い種類": "今の型"}
     got = {k: wm.route(k, TABLE) for k in want}
     ok("経路の選び 7 通り", got == want, str(got))
@@ -175,8 +175,8 @@ def t_make_item():
     except ValueError:
         ok("全部の面が落ちたら失敗(ValueError)", len(s.prompts) == 2)
     s = Script()
-    it = mk(s, kind="あなたの英文の誤り", original="I saw teh movie.", corrected="I saw the movie.")
-    ok("K6 小さい直しは AI を呼ばずに作らない", it.get("skip", "").startswith("K6") and not s.prompts)
+    it = mk(s, kind="あなたの英文の誤り", original="i saw the movie", corrected="I saw the movie.")
+    ok("K6 大小・句読点だけの直しは AI を呼ばずに作らない", it.get("skip", "").startswith("K6") and not s.prompts)
     s = Script(lambda sc: good_answer(sc, say={"pattern": "x", "topics": []}))
     it = mk(s)
     ok("形が崩れた面(欄が足りない)は作り直す", len(s.prompts) == 2 and it["redone"] == ["say"] and len(it["faces"]) == 3)
@@ -323,9 +323,9 @@ def t_capture():
         ok("文法の質問 → 新しい型(文法の取り違え)", made[3]["weak"][0]["kind"] == "文法の取り違え" and "grammar" not in made[3])
         ok("Tips は今の型", "tips" in made[4] and "weak" not in made[4])
         m5 = made[5]
-        ok("英文: 正しい文は今の型(習熟用)", "shuujuku" in m5)
-        ok("英文: 大きい誤りは新しい型・小さい直しは作らない", len(m5["weak"]) == 1 and m5["weak"][0]["kind"] == "あなたの英文の誤り"
-           and len(m5["weak_skipped"]) == 1)
+        ok("英文: 正しい文は記録だけ(U1)", "shuujuku" not in m5 and len(m5.get("done_records", [])) == 1)
+        ok("英文: 大きい誤りは新しい型・小さい直し(1 回目)は記録だけ", len(m5["weak"]) == 1 and m5["weak"][0]["kind"] == "あなたの英文の誤り"
+           and len(m5.get("slips", [])) == 1)
         ok("英文: 添削結果の印は 2 行分・DailyConversation のカードは作らない",
            len(m5["daily_mark_ids"]) == 2 and "daily_rows" not in m5)
         ok("英文: 誤りの面の頼みに元の文が入る", m5["weak"][0]["original"] == "I have lived here since three years.")
@@ -385,10 +385,10 @@ def t_capture():
             cc, rc = capture.build_apkg(entries, col, pc, "2026-12-08")
             notes = apkg_notes(pc)
             weak_notes = [n for n in notes if len(n[1].split("\x1f")) == len(wt.FIELDS)]
-            ok("新しい型のノート 2 と習熟用 1・札が付く", cc == {"弱点": 2, "習熟用": 1} and len(weak_notes) == 2
+            ok("新しい型のノート 2・札が付く", cc == {"弱点": 2} and len(weak_notes) == 2
                and all("あなたが追加::2026-12-08" in n[2] for n in notes), str(cc))
             k5 = capture.row_key(ROWS[5])
-            ok("印の文に小さい直しの数", "小さい直しで作らない 1" in capture.status_text(rc[k5]))
+            ok("印の文に小さい直しの数", "小さい直しを記録 1" in capture.status_text(rc[k5]))
             f = dict(zip(wt.FIELDS, weak_notes[0][1].split("\x1f")))
             ok("面 1 だけ表がある(開ける印は空)・Say は英文", f["F1Front"] and not f["Open2"] and f["F1Say"] and "<" not in f["F1Say"])
             # 同じ物をもう一度:前からあるノートは入れない
@@ -541,7 +541,9 @@ def t_small_col():
         cands = wr.candidates(col, rules, {})
         want = [gnids[4], gnids[0], wnids[2]]
         ok("作り直しの候補(忘れの多い順): g4・g0・w2", [c["nid"] for c in cands] == want, str([(c["nid"], c["lapses"]) for c in cands]))
-        picks, n_all, done = wr.pick(col, rules, {}, "2026-12-08")
+        rules2 = copy.deepcopy(rules)
+        rules2["rebuild"]["max_per_day"] = 2  # 1 日の上限の仕組みを 2 で確かめる(表の値は 8 = U2)
+        picks, n_all, done = wr.pick(col, rules2, {}, "2026-12-08")
         ok("1 日 2 ノートまで", [c["nid"] for c in picks] == want[:2] and n_all == 3 and done == 0)
         st = {col.get_note(gnids[4]).guid: {"fails": 3}}
         ok("3 回作れなかったノートは飛ばす", [c["nid"] for c in wr.candidates(col, rules, st)] == want[1:])
@@ -556,9 +558,9 @@ def t_small_col():
         w = wr.write(col, made, apkg, rules, "2026-12-08")
         probs = wr.check(col, before, made, w, rules)
         ok("作り直しの確かめ(ノート +2・カード +2・元は保留+札・同じデッキ・全同期の印は同じ)", probs == [], str(probs))
-        picks2, _n, done2 = wr.pick(col, rules, {}, "2026-12-08")
+        picks2, _n, done2 = wr.pick(col, rules2, {}, "2026-12-08")
         ok("同じ日の 2 回目は 0(今日もう 2)", picks2 == [] and done2 == 2)
-        picks3, _n, _d = wr.pick(col, rules, {}, "2026-12-09")
+        picks3, _n, _d = wr.pick(col, rules2, {}, "2026-12-09")
         ok("次の日は残りの w2", [c["nid"] for c in picks3] == [wnids[2]])
         # 弱点の型の作り直しは同じ種類(Kind の欄)
         made3 = wr.make_items(col, picks3, rules, CFG, {}, call=Script(), table=TABLE)
@@ -585,8 +587,291 @@ def t_scripts_guard():
     ok("画面なしで思わぬ誤り → 終了コード 3・記録に traceback", r.returncode == 3 and "Traceback" in log, f"code {r.returncode}")
 
 
+# ---------------------------------------------------------------------------
+# 置く前の見直しの直し(S1・S2・A・C・D・F)とユーザーの決め(U1・U2)。2026-12-08 夜
+# 直す前の作りでは落ち、直した後に通る(正解は直す前に手で付けた)
+# ---------------------------------------------------------------------------
+def guard(name, fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001 — 直す前の作りは例外で落ちる = NG として数える
+        ok(name, False, f"{type(e).__name__}: {e}")
+
+
+class FakeSheet:
+    spreadsheet_id = "x"
+
+
+def import_notes(col, deck_name, notes):
+    import genanki
+    import import_apkg
+    d = genanki.Deck(col.decks.id(deck_name), deck_name)
+    for n in notes:
+        d.add_note(n)
+    p = os.path.join(TMP, f"imp_{abs(hash(deck_name)) % 10**8}_{len(notes)}_{col.note_count()}.apkg")
+    genanki.Package([d]).write_to_file(p)
+    import_apkg.do_import(col, p)
+
+
+def gm_notes(prefix, n):
+    import grammar_multi_builder as gmb
+    items = [{"pattern": "選択問題", "question": f"{prefix}Q{i}", "answer": f"A{i}", "topic_key": f"{prefix}t{i}",
+              "note_index": 0} for i in range(n)]
+    return gmb.build_deck(items).notes
+
+
+def to_filtered(col, cid, fid):
+    col.db.execute("update cards set odid = did, did = ? where id = ?", fid, cid)
+
+
+def t_s1():
+    print("--- S1 選択肢と答えの大小の食い違い")
+
+    def a():
+        it = mk(Script(lambda sc: good_answer(sc, discriminate=dict(GOOD["discriminate"], answer="Opposed"))))
+        face = it["faces"][0]
+        ok("S1 答えの大小を選択肢の文字に合わせる(Opposed → opposed)", face["answer"] == "opposed", face["answer"])
+        wt.note_fields(it)
+        ok("S1 描ける(note_fields が落ちない)", True)
+    guard("S1 答えの大小を選択肢の文字に合わせる", a)
+
+    def b():
+        broken = {"key": "k", "kind": "文法の取り違え", "guid_src": "b", "faces": [
+            {"form": "discriminate", "ja": "j", "sentence": "I ___ it.", "choices": ["do", "did"], "answer": "done"}]}
+        good = {"key": "k", "kind": "文法の取り違え", "guid_src": "g", "faces": [dict(GOOD["blank"], form="blank")]}
+        ok("S1 描けない中身の行を組み立ての前に見つける", bool(capture.weak_render_error({"weak": [broken]}))
+           and capture.weak_render_error({"weak": [good]}) == "" and capture.weak_render_error({"word": [1]}) == "")
+    guard("S1 描けない中身の行を組み立ての前に見つける", b)
+
+    def c():
+        # 関所は通るが描けない面(答えが選択肢に大小違いで 2 つ以上 = 作り直しても直らない)は面ごと外す
+        orig = wt.FORMS["blank"]
+        calls = []
+
+        def boom(f):
+            calls.append(1)
+            raise ValueError("描けない")
+        wt.FORMS["blank"] = boom
+        try:
+            it = mk(Script())
+        finally:
+            wt.FORMS["blank"] = orig
+        ok("S1 描けない面は関所の「形が崩れている」で外す(他の面は残る)",
+           [f["form"] for f in it["faces"]] == ["discriminate", "say"] and it["dropped"][0][0] == "blank", str(it.get("dropped")))
+    guard("S1 描けない面は関所で外す", c)
+
+
+def slips_lines():
+    p = os.path.join(common.DATA_DIR, "small_slips.jsonl")
+    if not os.path.exists(p):
+        return []
+    return [json.loads(x) for x in open(p, encoding="utf-8") if x.strip()]
+
+
+def t_s2():
+    print("--- S2 小さい直しは記録して数える")
+    fake = FakeGC().install()
+    import sheets_writer
+    saved_append = sheets_writer.append_correction_rows
+    sheets_writer.append_correction_rows = lambda *a, **k: [f"id-{len(a[2])}"] * len(a[2])
+    try:
+        def run(ts, original, corrected, apply=True):
+            gc.correct_english_text = lambda *a, **k: [{"original": original, "corrected": corrected, "category": "文法",
+                                                       "explanation": "三単現", "similar_expressions": []}]
+            row = {"kind": "英文", "text": original, "context": "", "source": "s", "timestamp": ts}
+            return capture.generate_for_row(row, CFG, FakeSheet(), apply), capture.row_key(row)
+
+        def a():
+            n0 = len(slips_lines())
+            out1, k1 = run("t1", "He go to school.", "He goes to school.")
+            lines = slips_lines()
+            ok("S2 1 回目は記録だけ(カードにしない・記録 1 行)", not out1.get("weak") and len(out1.get("slips", [])) == 1
+               and len(lines) == n0 + 1, str(out1.keys()))
+            last = lines[-1]
+            ok("S2 記録の欄(直す前の語・直した後の語・文・日時・元の行の id)",
+               last.get("before") == "go" and last.get("after") == "goes" and last.get("sentence") == "He go to school."
+               and last.get("at") and last.get("id") == k1, str(last))
+            out1b, _ = run("t1", "He go to school.", "He goes to school.")
+            ok("S2 同じ行(同じ id)をもう一度作っても二重に数えない・書かない",
+               not out1b.get("weak") and len(slips_lines()) == n0 + 1)
+            out2, _ = run("t2", "He Go to school.", "He goes to school.")
+            ok("S2 2 回目(別の行・大小違いの同じ組)はカードにする", len(out2.get("weak", [])) == 1 and not out2.get("slips")
+               and out2["weak"][0]["kind"] == "あなたの英文の誤り", str(out2.keys()))
+            ok("S2 2 回目も記録に足す", len(slips_lines()) == n0 + 2)
+        guard("S2 1 回目は記録・2 回目でカード", a)
+
+        def b():
+            p = os.path.join(common.DATA_DIR, "small_slips.jsonl")
+            import datetime as dt
+            old = (dt.datetime.now() - dt.timedelta(days=100)).isoformat(timespec="seconds")
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"before": "walk", "after": "walked", "sentence": "I walk there.", "at": old,
+                                    "id": "old-row"}, ensure_ascii=False) + "\n")
+            out, _ = run("t3", "I walk there yesterday.", "I walked there yesterday.")
+            ok("S2 日数を越えた古い記録は数えない(記録だけ)", not out.get("weak") and len(out.get("slips", [])) == 1)
+            n = len(slips_lines())
+            out, _ = run("t4", "I have two cat.", "I have two cats.", apply=False)
+            ok("S2 下見は記録を書かない", len(slips_lines()) == n and len(out.get("slips", [])) == 1)
+            rules = wo.load_rules()
+            ok("S2 回数と日数は表の値", rules.get("小さい直しをカードにする回数") == 2 and rules.get("小さい直しを数える日数") == 60)
+        guard("S2 古い記録・下見・表の値", b)
+
+        def d():
+            out, k = run("t6", "i like it", "I like it.")
+            ok("S2 大小・句読点だけの直しは作らない(記録もしない)", not out.get("weak") and not out.get("slips")
+               and len(out.get("weak_skipped", [])) == 1)
+            r = {"kind": "英文", "text": "x", "context": "", "timestamp": "t1x"}
+            per = {"new": 0, "existing": 0, "slips": 1}
+            ok("S2 印の文に小さい直しを記録した数", "小さい直しを記録 1" in capture.status_text(per))
+            _ = r
+        guard("S2 大小だけの直し・印の文", d)
+    finally:
+        sheets_writer.append_correction_rows = saved_append
+        fake.restore()
+
+
+def t_u1():
+    print("--- U1 正しかった英文はカードにせず「できた」記録")
+
+    def a():
+        ok("U1 経路: 英文の正しい文 → 記録だけ(表の records にある行き先)",
+           wm.route("英文の正しい文", TABLE) == "記録だけ" and bool(wm.record_dest("記録だけ", TABLE)))
+    guard("U1 経路", a)
+    fake = FakeGC().install()
+    try:
+        def b():
+            fake.calls.clear()
+            gc.correct_english_text = lambda *a, **k: [dict(CORR[0])]
+            row = {"kind": "英文", "text": "I'm into jazz.", "context": "", "source": "s", "timestamp": "u1"}
+            out = capture.generate_for_row(row, CFG, None, False)
+            ok("U1 正しい文だけの行: カード無し・習熟用の AI を呼ばない・記録 1",
+               not out.get("shuujuku") and not out.get("weak") and "sentences" not in fake.calls
+               and [r["text"] for r in out.get("done_records", [])] == ["I'm into jazz."], str(out))
+            st = {capture.row_key(row): {}}
+            capture.mark_done([(dict(row, status=""), out)], {}, st, None, CFG)
+            p = os.path.join(common.DATA_DIR, "done_sentences.jsonl")
+            mine = capture.row_key(row)
+            lines = [d for d in (json.loads(x) for x in open(p, encoding="utf-8") if x.strip()) if d["id"] == mine]
+            ok("U1 done_sentences.jsonl に 1 行(文・日時・種類・元の行の id)・行は済み",
+               len(lines) == 1 and lines[0]["text"] == "I'm into jazz." and lines[0]["at"] and lines[0]["kind"] == "英文の正しい文"
+               and lines[0]["id"] == capture.row_key(row) and st[capture.row_key(row)]["done"], str(lines))
+            capture.mark_done([(dict(row, status=""), out)], {}, st, None, CFG)
+            lines = [x for x in open(p, encoding="utf-8") if x.strip() and json.loads(x)["id"] == mine]
+            ok("U1 同じ id は二重に記録しない", len(lines) == 1)
+            col = new_col("u1.anki2")
+            try:
+                counts, per = capture.build_apkg([(dict(row), out)], col, os.path.join(TMP, "u1.apkg"), "2026-12-08")
+                ok("U1 組み立てでノート 0・印の文に「できた記録」", not counts
+                   and "できた記録 1" in capture.status_text(per[capture.row_key(row)]), capture.status_text(per[capture.row_key(row)]))
+            finally:
+                col.close()
+        guard("U1 正しい文の記録", b)
+    finally:
+        fake.restore()
+
+
+def t_open_filtered():
+    print("--- A 面を開ける確かめは家のデッキで比べる")
+
+    def a():
+        col = new_col("filt_open.anki2")
+        try:
+            col.set_config("fsrs", True)
+            import_notes(col, capture.CAPTURE_DECK, wm.build_notes([weak_item("文法の取り違え", "fo1")], []))
+            nid = col.db.scalar("select id from notes")
+            cid = set_card(col, nid, 0, stab=9, eases=[3, 3])
+            fid = col.decks.new_filtered("フィルター A")
+            to_filtered(col, cid, fid)
+            rules = wo.load_rules()
+            opens, tags = wo.plan(col, rules)
+            before = wo.totals(col)
+            wo.write(col, opens, tags, rules)
+            probs = wo.check(col, before, opens, rules)
+            ok("A フィルターデッキの面 1 でも確かめが通る", opens == [(nid, 2)] and probs == [], str(probs))
+        finally:
+            col.close()
+    guard("A フィルターデッキ", a)
+
+
+def rebuild_col(name):
+    col = new_col(name)
+    col.set_config("fsrs", True)
+    import_notes(col, "03 すきま・自分の弱点::文法・用法", gm_notes(name, 3))
+    return col
+
+
+def t_rebuild_fixes():
+    print("--- C・D・F・U2 作り直し")
+    rules = wo.load_rules()
+    ok("U2 作り直しは 1 日 8 ノートまで(表の値)", rules["rebuild"]["max_per_day"] == 8)
+
+    def c():
+        col = rebuild_col("rb_c.anki2")
+        try:
+            nids = sorted(col.db.list("select id from notes"))
+            for nid in nids:
+                set_card(col, nid, 0, stab=2, lapses=3)
+            g0 = col.get_note(nids[0]).guid
+            it = weak_item("文法の取り違え", "already")
+            it["guid"] = wr.new_guid(g0)
+            import_notes(col, "03 すきま・自分の弱点::文法・用法", wm.build_notes([it], []))
+            got = sorted(c_["nid"] for c_ in wr.candidates(col, rules, {}))
+            ok("C 新しい guid のノートがもうある候補は外す(AI を呼ぶ前)", got == nids[1:], str(got))
+        finally:
+            col.close()
+    guard("C 既存の guid", c)
+
+    def d():
+        col = rebuild_col("rb_d.anki2")
+        try:
+            home = col.decks.id_for_name("03 すきま・自分の弱点::文法・用法")
+            nids = sorted(col.db.list("select id from notes"))
+            cids = [set_card(col, nid, 0, stab=2, lapses=3 + i) for i, nid in enumerate(nids)]
+            f_in = col.decks.new_filtered("03 すきま・自分の弱点::フィルター")
+            f_out = col.decks.new_filtered("フィルター 外")
+            to_filtered(col, cids[1], f_in)
+            to_filtered(col, cids[2], f_out)
+            ok("D 03 の下のデッキからフィルターデッキを除く", f_in not in wr.row03_dids(col))
+            cands = wr.candidates(col, rules, {})
+            ok("D 候補はフィルターデッキの中のカードも拾い、家のデッキを行き先にする",
+               sorted(x["nid"] for x in cands) == nids and all(x["did"] == home for x in cands), str(cands))
+            made = wr.make_items(col, cands, rules, CFG, {}, call=Script(), table=TABLE)
+            apkg = os.path.join(TMP, "rb_d.apkg")
+            wr.build_apkg(made, rules, apkg)
+            before = wr.totals(col)
+            w = wr.write(col, made, apkg, rules, "2026-12-08")
+            probs = wr.check(col, before, made, w, rules)
+            new_dids = set(col.db.list("select c.did from cards c join notes n on n.id = c.nid where n.tags like '%母艦::作り直し %'"))
+            ok("D 新しいノートは家のデッキへ・確かめが通る", probs == [] and new_dids == {home}, f"{probs} {new_dids}")
+        finally:
+            col.close()
+    guard("D フィルターデッキ", d)
+
+    def f():
+        import datetime as dt
+
+        class Sched:
+            day_cutoff = int(dt.datetime(2026, 12, 9, 4, 0).timestamp())
+
+        class Col:
+            sched = Sched()
+        ok("F Anki の日(区切り 4 時): 12/9 2 時は 12/8", wr.anki_day(Col()) == "2026-12-08")
+        Sched.day_cutoff = int(dt.datetime(2026, 12, 10, 4, 0).timestamp())
+        ok("F 12/9 5 時は 12/9", wr.anki_day(Col()) == "2026-12-09")
+        src = open(os.path.join(HERE, "weak_rebuild.py"), encoding="utf-8").read()
+        ok("F 台本は date.today() を使わない", "date.today()" not in src)
+        col = new_col("rb_f.anki2")
+        try:
+            want = dt.date.fromtimestamp(col.sched.day_cutoff - 86400).isoformat()
+            ok("F 本物のコレクションでも区切りから決まる", wr.anki_day(col) == want)
+        finally:
+            col.close()
+    guard("F Anki の日", f)
+
+
 def main():
-    for t in (t_table, t_tts_fields, t_make_item, t_capture, t_open_rules, t_small_col, t_scripts_guard):
+    for t in (t_table, t_tts_fields, t_make_item, t_capture, t_open_rules, t_small_col, t_scripts_guard,
+              t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes):
         t()
     print("全部 OK" if not BAD else f"NG {BAD}")
     shutil.rmtree(TMP, ignore_errors=True)
