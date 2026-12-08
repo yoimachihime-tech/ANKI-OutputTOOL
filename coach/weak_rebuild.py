@@ -6,7 +6,8 @@
 - 新しいノートは元のカードと同じデッキへ・札「母艦::作り直し」。元のノートは消さず、全カードを保留にして
   札「母艦::作り直し済み」を付ける(判定の時にまとめて聞く)。型の付け替えはしない(全同期になるため)。
 - 3 回作れなかったノートは飛ばす(帳面 %LOCALAPPDATA%\\AnkiCoach\\weak_rebuild.json)。AI の上限・回線の失敗は数えない。
-- 音声は取り込みと同じ部品(.apkg を組み、名前が Say で終わる欄に音声 → 取り込み)。
+- 音声は取り込みと同じ部品(.apkg を組み、名前が Say で終わる欄に音声 → 取り込み)。音声のキーが無ければ AI を呼ぶ前に止める。
+- 作った中身は帳面に残し、書く・送るで落ちても次の晩は AI を呼び直さない(送れたら消す)。新しいカードは家のデッキの新規の先頭(E)。
 
 既定は下見(候補を出すだけ。AI は呼ばない)。--apply で作って書き、ふつうの同期で送る。--col で写しに回す(同期しない)。
 全同期の印(scm)・usn には触らない。確かめで食い違い・同期の失敗は、書く前の写しへ戻す。
@@ -127,7 +128,14 @@ def source_of(col, c: dict, rules: dict) -> dict:
     lines = [f"{f}: {clean(note[f])}" for f in src["fields"] if f in keys and clean(note[f])]
     material = (f"何度も忘れた Anki のカード(型: {c['model']}・忘れ {c['lapses']} 回)の中身。"
                 f"学ぶ人がここで取り違えている点を 1 つ選んでください:\n" + "\n".join(lines))
-    get = lambda name: clean(note[src[name]]) if src.get(name) and src[name] in keys else ""  # noqa: E731
+    def get(name):
+        if not (src.get(name) and src[name] in keys):
+            return ""
+        raw = note[src[name]]
+        sep = src.get(name + "_after")
+        if sep and sep in raw:
+            raw = raw.split(sep)[-1]  # DailyConversation の Question = 「指示 … <br><br>元の英文」(見直し L)
+        return clean(raw)
     return {"kind": kind, "material": material, "original": get("original"), "corrected": get("corrected")}
 
 
@@ -149,10 +157,18 @@ def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=No
         if s["kind"] not in table["kinds"]:
             common.log(f"  作り直し: ノート {c['nid']} の種類「{s['kind']}」が kinds.json に無いので飛ばします")
             continue
+        cached = st.get("made")
+        if isinstance(cached, dict) and cached.get("guid") == new_guid(c["guid"]):
+            # 前の晩に作ったのに、書く・送るで落ちた中身(帳面)。AI を呼び直さずに使う(見直し M)
+            out.append((c, cached))
+            common.log(f"  作り直し: ノート {c['nid']} は前の晩に作った中身を使います(AI を呼ばない)")
+            continue
         try:
             item = weak_make.make_item(s["kind"], s["material"], key, model, guid_src=c["guid"],
                                        source=f"作り直し({c['model']}・忘れ {c['lapses']} 回)",
                                        original=s["original"], corrected=s["corrected"], call=call, table=table)
+        except weak_make.SetupError:
+            raise  # 種類の表・頼みの文が読めない = 回全体を止める(見直し J)
         except Exception as e:  # noqa: BLE001 — 1 ノートの失敗で全体を止めない
             if capture.is_call_error(e):
                 common.log(f"  作り直し: AI を呼べないので今夜はここまで: {str(e).splitlines()[0][:120]}")
@@ -167,6 +183,7 @@ def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=No
             common.log(f"  作り直し: ノート {c['nid']} は {item['skip']} なので作りません")
             continue
         item["guid"] = new_guid(c["guid"])
+        st["made"] = item  # 書く・送るで落ちても、次の晩は呼び直さない(送れたら消す。見直し M)
         out.append((c, item))
         dropped = f"・外した面 {[d[0] for d in item['dropped']]}" if item["dropped"] else ""
         common.log(f"  作り直し: ノート {c['nid']}({c['model']}・忘れ {c['lapses']})→「{item['key']}」"
@@ -200,11 +217,16 @@ def write(col, made: list, apkg: str, rules: dict, day: str) -> dict:
     res = import_apkg.do_import(col, apkg)
     added = [c for c in col.db.list("select id from cards") if c not in before_ids]
     want_did = {item["guid"]: c["did"] for c, item in made}
+    order = {item["guid"]: i for i, (_c, item) in enumerate(made)}
+    guid_of = {}
     for cid in added:
         g = col.db.scalar("select n.guid from notes n join cards c on c.nid = n.id where c.id = ?", cid)
+        guid_of[cid] = g
         did = want_did.get(g)
         if did and col.db.scalar("select did from cards where id = ?", cid) != did:
             col.set_deck([cid], did)
+    # 作り直したカードは家のデッキの新規の先頭に出す(並びは候補の順。ほかのカードは動かさない。ユーザーの決め E)
+    weak_open.place_first(col, sorted(added, key=lambda x: (order.get(guid_of[x], len(order)), x)))
     old_cids = []
     for c, _item in made:
         cids = col.db.list("select id from cards where nid = ?", c["nid"])
@@ -232,6 +254,7 @@ def check(col, before: dict, made: list, w: dict, rules: dict) -> list:
         p.append("全同期の印が進んだ")
     if after["susp"] - before["susp"] != len(w["old_cids"]):
         p.append(f"保留の数 +{after['susp'] - before['susp']} が {len(w['old_cids'])} と違う")
+    p += wt.mid_problems(col, [item["guid"] for _c, item in made])  # 同じ名前の別の型が増えていない(見直し K)
     for c, item in made:
         nid = col.db.scalar("select id from notes where guid = ?", item["guid"])
         if not nid:
@@ -263,7 +286,7 @@ def main() -> None:
     gemini_client.FALLBACK_MODEL = cfg.get("gemini_fallback_model", gemini_client.DEFAULT_FALLBACK_MODEL)
     rules = weak_open.load_rules()
     day = args.today  # 無ければ同期の後に Anki の日(区切り 4 時)で決める(見直し F)
-    state = load_state() if args.apply and not args.col else {}
+    state = load_state() if not args.col else {}  # 下見も帳面を読む(3 回作れなかった候補は出さない。見直し M)
     if args.col:
         from anki.collection import Collection
         col, auth = Collection(args.col), None
@@ -286,7 +309,21 @@ def main() -> None:
         if not args.apply:
             common.log("下見だけです(--apply で AI を呼んで作ります)")
             return
-        made = make_items(col, picks, rules, cfg, state)
+        try:
+            table = weak_make.check_setup()  # 種類の表・頼みの文が読めなければ回全体を止める(見直し J)
+        except weak_make.SetupError as e:
+            raise common.CoachStop(str(e))
+        if not args.no_audio:
+            voice = cfg.get("voice", "")
+            if not tts_core.tts_api_key_for_voice(voice, cfg):
+                # 音声のキーが無いと、AI で作った後に音声の段で止まる = AI を呼ぶ前に止める(見直し M)
+                raise common.CoachStop("音声の API キーがありません(config.json)。AI を呼ぶ前に止めました")
+        try:
+            made = make_items(col, picks, rules, cfg, state, table=table)
+        except weak_make.SetupError as e:
+            if not args.col:
+                save_state(state)
+            raise common.CoachStop(str(e))
         if not args.col:
             save_state(state)
         if not made:
@@ -323,6 +360,13 @@ def main() -> None:
                 tidy_cards.restore(dst)
                 col = common.open_col()
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+            left = weak_open.unsent(col)
+            if left:
+                raise common.CoachStop(f"送っていない行が {left} 残った")
+        if not args.col:
+            for c, _item in made:
+                state.get(c["guid"], {}).pop("made", None)  # 送れた = 帳面の中身はもう要らない
+            save_state(state)
         common.log(f"03 の作り直し: {len(made)} ノート" + ("・AnkiWeb へ送りました" if auth else ""))
     except common.CoachStop as e:
         common.fail(str(e))

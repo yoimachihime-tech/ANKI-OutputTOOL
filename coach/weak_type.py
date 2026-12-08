@@ -146,6 +146,27 @@ def note_fields(item: dict) -> list:
     return [v[k] for k in FIELDS]
 
 
+TAG_RE = re.compile(r'<span class="tag">([^<]*)</span>')
+
+
+def face_form(values: dict, n: int) -> str:
+    """ノートの欄(名前 → 値)から、面 n の形(表の札の文字 FORM_LABEL を逆に引く)。無ければ空。"""
+    m = TAG_RE.search(values.get(f"F{n}Front", "") or "")
+    label = html.unescape(m.group(1)) if m else ""
+    return next((f for f, lb in FORM_LABEL.items() if lb == label), "")
+
+
+def mid_problems(col, guids) -> list:
+    """取り込んだ弱点のノート(guid)の型が MODEL_ID か(違う = 同じ名前の別の型が増えた。見直し K)。"""
+    p = []
+    for g in guids:
+        mid = col.db.scalar("select mid from notes where guid = ?", g)
+        if mid is not None and mid != MODEL_ID:
+            name = (col.models.get(mid) or {}).get("name", "")
+            p.append(f"弱点のノート {g} の型が {mid}({name})で、{MODEL_ID} ではない")
+    return p
+
+
 def front_text(fields: list, n: int) -> str:
     """面 n の表に見える文字(タグを外す)。関所 K1・K2 が使う。"""
     raw = fields[FIELDS.index(f"F{n}Front")]

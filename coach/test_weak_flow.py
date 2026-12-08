@@ -61,7 +61,20 @@ def forms_of(schema):
     return faces["required"]
 
 
+def solve_answer(schema, known=None, **over):
+    """K3(AI に表だけ解かせる)の偽の答え。既定は正解どおり・食い違い無し(known = 形 → 面。無ければ GOOD)。
+    over で形ごとの答えを上書き(例: blank={"mismatch": True})。"""
+    out = {}
+    for f in forms_of(schema):
+        face = (known or {}).get(f) or GOOD[f]
+        out[f] = dict({"answer": face.get("answer", ""), "two_correct": False, "two_correct_reason": "",
+                       "mismatch": False, "mismatch_reason": ""}, **over.get(f, {}))
+    return json.dumps({"faces": out}, ensure_ascii=False)
+
+
 def good_answer(schema, **over):
+    if wm.is_solve_schema(schema):
+        return solve_answer(schema)
     d = {"faces": {f: copy.deepcopy(over.get(f, GOOD[f])) for f in forms_of(schema)}}
     if "key" in schema["properties"]:
         d.update(key="oppose", why="なぜ", detail="くわしく")
@@ -69,16 +82,34 @@ def good_answer(schema, **over):
 
 
 class Script:
-    """答えを順に返す偽の AI。答えは関数(schema → 文字列)か文字列。呼ばれた頼みを覚える。"""
-    def __init__(self, *answers):
+    """答えを順に返す偽の AI。答えは関数(schema → 文字列)か文字列。呼ばれた頼みを覚える。
+    K3(表だけ解かせる)の呼び出しは別に数える(k3_prompts)。K3 の答えは k3=[...] の順(無ければ、最後に返した面の
+    正解どおり・食い違い無し)。"""
+    def __init__(self, *answers, k3=()):
         self.answers = list(answers)
-        self.prompts, self.schemas = [], []
+        self.k3 = list(k3)
+        self.prompts, self.schemas, self.k3_prompts, self.k3_schemas = [], [], [], []
+        self.known = {}
 
     def __call__(self, prompt, api_key, model, response_schema=None):
+        if wm.is_solve_schema(response_schema):
+            self.k3_prompts.append(prompt)
+            self.k3_schemas.append(response_schema)
+            a = self.k3.pop(0) if self.k3 else None
+            if a is None:
+                return solve_answer(response_schema, self.known)
+            return a(response_schema) if callable(a) else a
         self.prompts.append(prompt)
         self.schemas.append(response_schema)
         a = self.answers.pop(0) if self.answers else (lambda s: good_answer(s))
-        return a(response_schema) if callable(a) else a
+        text = a(response_schema) if callable(a) else a
+        try:
+            for f, face in (json.loads(text).get("faces") or {}).items():
+                if isinstance(face, dict):
+                    self.known[f] = face
+        except (ValueError, AttributeError):
+            pass
+        return text
 
 
 TABLE = wm.load_table()
@@ -336,7 +367,8 @@ def t_capture():
         saved_append = sheets_writer.append_correction_rows
         sheets_writer.append_correction_rows = lambda *a, **k: (order.append("append"), ["id1", "id2"])[1]
         saved_call = wm._default_call
-        wm._default_call = lambda p, k, m, response_schema=None: (order.append("weak"), good_answer(response_schema))[1]
+        wm._default_call = lambda p, k, m, response_schema=None: (
+            order.append("k3" if wm.is_solve_schema(response_schema) else "weak"), good_answer(response_schema))[1]
 
         class Sheet:
             spreadsheet_id = "x"
@@ -345,7 +377,8 @@ def t_capture():
         finally:
             sheets_writer.append_correction_rows = saved_append
             wm._default_call = saved_call
-        ok("英文の誤り: 新しい型の AI → 追記の順", order == ["weak", "before", "append"] and out["daily_mark_ids"] == ["id1", "id2"],
+        ok("英文の誤り: 新しい型の AI(作る・K3)→ 追記の順", order == ["weak", "k3", "before", "append"]
+           and out["daily_mark_ids"] == ["id1", "id2"],
            str(order))
 
         # 今の動きを変えない:経路を全部「今の型」にすると、直す前の capture.py と同じ中身(条件 6)
@@ -869,9 +902,496 @@ def t_rebuild_fixes():
     guard("F Anki の日", f)
 
 
+# ---------------------------------------------------------------------------
+# 残りの直し(K3・K4 の足し・B・E・G・I・J・K・L・M・O)。2026-12-08 夜
+# 直す前の作りでは落ち、直した後に通る(正解は直す前に手で付けた)。AI・同期は偽物
+# ---------------------------------------------------------------------------
+def t_k3():
+    print("--- K3 AI に表だけ解かせる(偽の AI)")
+
+    def k3():
+        s = Script()
+        it = mk(s)
+        ok("K3 作り直しが無ければ呼び出しは 2 回(作る 1・K3 1)", len(s.prompts) == 1 and len(s.k3_prompts) == 1
+           and len(it["faces"]) == 3 and not it["dropped"], f"{len(s.prompts)} {len(s.k3_prompts)}")
+        ok("K3 にかけるのは見分ける・穴だけ(場面で言うは外)", forms_of(s.k3_schemas[0]) == ["discriminate", "blank"])
+        p = s.k3_prompts[0]
+        ok("K3 の頼みに穴の答え・見本・作る頼みを入れない(表に見える物だけ)",
+           "turned away" not in p and "I'll get back to you tomorrow." not in p and "MATERIAL-X" not in p
+           and "t_____ a___" in p and "{{" not in p, p[-300:])
+        s = Script(k3=[lambda sc: solve_answer(sc, blank={"mismatch": True, "mismatch_reason": "主語が違う"})])
+        it = mk(s)
+        ok("K3 で落ちた面(訳の食い違い)は作り直しで直る: 作る 2 回・K3 2 回・面 3", len(s.prompts) == 2 and len(s.k3_prompts) == 2
+           and it["redone"] == ["blank"] and len(it["faces"]) == 3 and it["k3"]["fails"][0][0] == "blank")
+        ok("K3 の作り直しの頼みは落ちた面だけ・理由が入る", forms_of(s.schemas[1]) == ["blank"] and "主語が違う" in s.prompts[1]
+           and forms_of(s.k3_schemas[1]) == ["blank"])
+        bad2 = lambda sc: solve_answer(sc, discriminate={"two_correct": True, "two_correct_reason": "A と B"})  # noqa: E731
+        s = Script(k3=[bad2, bad2])
+        it = mk(s)
+        ok("K3 で作り直しても落ちる面は外す(正解 2 つ)", [f["form"] for f in it["faces"]] == ["blank", "say"]
+           and it["dropped"][0][0] == "discriminate" and "K3 正解になりうる" in it["dropped"][0][1][0])
+        s = Script(k3=[lambda sc: solve_answer(sc, blank={"answer": "sent away"})])
+        it = mk(s)
+        ok("K3 AI の答えが正解と違えば作り直す", it["redone"] == ["blank"] and "K3 AI の答え" in s.prompts[1])
+        s = Script(k3=["これは JSON ではない"])
+        it = mk(s)
+        ok("K3 の答えが読めない時は落とさない(判定できず)", len(it["faces"]) == 3 and not it["redone"]
+           and it["k3"]["unjudged"] == ["discriminate", "blank"])
+        s = Script()
+        it = mk(s, kind="表現")
+        ok("表現は穴だけを K3 に", forms_of(s.k3_schemas[0]) == ["blank"] and len(it["faces"]) == 2)
+        face = dict(GOOD["discriminate"], form="discriminate", choices=["objected", "opposed", "opposed to"])
+        ok("K3 記号だけの答え(B)は見せた並びの選択肢", wm.judge_solved(face, {"answer": "B"}) == []
+           and wm.judge_solved(face, {"answer": "(A)"})[0].startswith("K3 AI の答え「objected」"))
+        face = dict(GOOD["discriminate"], form="discriminate", choices=["a", "the"], answer="a")
+        ok("K3 選択肢そのものが 1 文字(a)なら記号と取り違えない", wm.judge_solved(face, {"answer": "a"}) == [])
+        face = dict(GOOD["blank"], form="blank")
+        ok("K3 穴の頭文字を除いた答え(urned way)は同じ答え", wm.judge_solved(face, {"answer": "urned way"}) == [])
+        ok("K3 答えの無い面は判定できず(None)", wm.judge_solved(face, {"answer": ""}) is None)
+
+        def raise_call(*a, **k):
+            if wm.is_solve_schema(k.get("response_schema")):
+                raise gc.GeminiCallError("上限")
+            return good_answer(k.get("response_schema"))
+        try:
+            mk(raise_call)
+            ok("K3 の呼ぶ段の失敗はそのまま投げる(行の失敗に数えない)", False)
+        except gc.GeminiCallError:
+            ok("K3 の呼ぶ段の失敗はそのまま投げる(行の失敗に数えない)", True)
+    guard("K3", k3)
+
+    def k4():
+        dup = dict(GOOD["blank"], sentence="Many fans were ___ at the gate.", ja="多くのファンが入り口で断られた。",
+                   answer="opposed")
+        s = Script(lambda sc: good_answer(sc, blank=dup))
+        it = mk(s)
+        ok("K4 2 つの面が同じ答えの語(opposed)なら後の面(穴)を作り直す", it["redone"] == ["blank"]
+           and "K4 ほかの面と同じ答えの語" in s.prompts[1])
+    guard("K4 答えの語", k4)
+
+
+def t_j():
+    print("--- J 種類の表・頼みの文が読めない時は回全体を止める")
+
+    def j():
+        p = os.path.join(TMP, "broken_kinds.json")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("{ 壊れている")
+        try:
+            wm.load_table(p)
+            ok("J 壊れた kinds.json は SetupError", False)
+        except wm.SetupError:
+            ok("J 壊れた kinds.json は SetupError", True)
+        try:
+            wm.load_table(os.path.join(TMP, "無い.json"))
+            ok("J 無い kinds.json は SetupError", False)
+        except wm.SetupError:
+            ok("J 無い kinds.json は SetupError", True)
+        t = copy.deepcopy(TABLE)
+        t["kinds"]["表現"]["prompt"] = "prompts/無い頼み.txt"
+        try:
+            wm.check_setup(t)
+            ok("J 頼みの文が無いと check_setup が SetupError", False)
+        except wm.SetupError:
+            ok("J 頼みの文が無いと check_setup が SetupError", True)
+        ok("J 今の表と頼みの文は読める", bool(wm.check_setup()))
+
+        # 取り込みの本体:行の途中で表が読めなくなっても、行の失敗(fails)に数えず回全体を止める
+        rows = [{"kind": "表現", "text": "get back to", "context": "", "source": "s", "sheet_row": 2, "status": ""}]
+        state = {}
+        written = []
+
+        class Sheet:
+            spreadsheet_id = "x"
+
+            def __init__(self, cfg):
+                pass
+
+            def read_rows(self, write_header=True):
+                return [dict(r) for r in rows]
+
+            def write_status(self, d):
+                written.append(d)
+
+        saved = {n: getattr(capture, n) for n in ("FormSheet", "load_state", "save_state", "write_pending_marks", "generate_for_row")}
+        capture.FormSheet = Sheet
+        capture.load_state = lambda: state
+        capture.save_state = lambda s: None
+        capture.write_pending_marks = lambda *a, **k: 0
+
+        def broken(*a, **k):
+            raise wm.SetupError("kinds.json を読めません: 偽")
+        capture.generate_for_row = broken
+        argv = sys.argv
+        sys.argv = ["capture.py", "--apply"]
+        code = None
+        try:
+            capture.main()
+        except SystemExit as e:
+            code = e.code
+        finally:
+            sys.argv = argv
+            for n, v in saved.items():
+                setattr(capture, n, v)
+        st = state.get(capture.row_key(rows[0]), {})
+        ok("J 取り込み: 行の途中で表が読めない → 回全体を止める(終了 2)・行の失敗に数えない・印を書かない",
+           code == 2 and not st.get("fails") and not written, f"code {code} st {st} written {written}")
+    guard("J", j)
+
+
+def t_k():
+    print("--- K 取り込んだ弱点のノートの型(mid)の確かめ")
+
+    def k():
+        import genanki
+        col = new_col("mid_k.anki2")
+        try:
+            other = genanki.Model(1796700099998, wt.MODEL_NAME, fields=[{"name": f} for f in wt.FIELDS],
+                                  templates=wt.TEMPLATES, css=wt.CSS)
+            it = weak_item("文法の取り違え", "midk")
+            g = wm.guid(it)
+            import_notes(col, capture.CAPTURE_DECK, [genanki.Note(model=other, fields=wt.note_fields(it), guid=g)])
+            entries = [({"kind": "文法の質問"}, {"weak": [it]})]
+            p = capture.weak_mid_problems(col, entries)
+            ok("K 別の型(同じ名前)で入った弱点のノートを見つける", len(p) == 1 and str(wt.MODEL_ID) in p[0], str(p))
+            it2 = weak_item("文法の取り違え", "midk2")
+            import_notes(col, capture.CAPTURE_DECK, wm.build_notes([it2], []))
+            ok("K 正しい型のノートは通る", capture.weak_mid_problems(col, [({}, {"weak": [it2]})]) == [])
+        finally:
+            col.close()
+    guard("K", k)
+
+
+def dc_note(question_tail, answer, guid):
+    import genanki
+    import build_grammar_dailyconv_v1_final as dc
+    q = "<b>指示:</b> 以下の英文には誤りがあります。誤りを見つけて訂正してください。<br><br>" + question_tail
+    return genanki.Note(model=dc.GRAMMAR_DC_MODEL, fields=["誤り訂正問題", q, "", answer, "", "", "説明", "", ""], guid=guid)
+
+
+def t_l():
+    print("--- L DailyConversation の元の文の欄(作り直し)")
+
+    def l_():
+        col = new_col("dc_l.anki2")
+        try:
+            col.set_config("fsrs", True)
+            import_notes(col, "03 すきま・自分の弱点::DailyConversation",
+                         [dc_note("I have went to school yesterday.", "I went to school yesterday.", "dcl1"),
+                          dc_note("i went to school yesterday", "I went to school yesterday.", "dcl2")])
+            nids = sorted(col.db.list("select id from notes"))
+            for nid in nids:
+                set_card(col, nid, 0, stab=2, lapses=3)
+            rules = wo.load_rules()
+            cands = {c_["nid"]: c_ for c_ in wr.candidates(col, rules, {})}
+            s1 = wr.source_of(col, cands[nids[0]], rules)
+            ok("L 元の文は Question の区切りの後ろだけ", s1["original"] == "I have went to school yesterday."
+               and s1["corrected"] == "I went to school yesterday.", str(s1))
+            s = Script()
+            st = {}
+            made = wr.make_items(col, [cands[nids[1]]], rules, CFG, st, call=s, table=TABLE)
+            ok("L 大小・句読点だけの直し(K6)は AI を呼ばずに作り直さない", made == [] and not s.prompts and not s.k3_prompts
+               and st[cands[nids[1]]["guid"]]["fails"] == rules["rebuild"]["max_fails"], str(st))
+        finally:
+            col.close()
+    guard("L", l_)
+
+
+def ease_log(col, cid, eases, type_):
+    for i, e in enumerate(eases):
+        col.db.execute("insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) values (?,?,?,?,?,?,?,?,?)",
+                       1710000000000 + cid % 100000 * 10 + i + type_ * 3, cid, -1, e, 1, 1, 0, 1000, type_)
+
+
+def t_b_g():
+    print("--- B 印を書き直した面・G 今日の型の候補は形と復習の答えで")
+
+    def b():
+        col_path = os.path.join(TMP, "open_b.anki2")
+        col = new_col("open_b.anki2")
+        try:
+            col.set_config("fsrs", True)
+            import_notes(col, capture.CAPTURE_DECK, wm.build_notes([weak_item("文法の取り違え", "ob1")], []))
+            nid = col.db.scalar("select id from notes")
+            note = col.get_note(nid)
+            note["Open2"] = "1"
+            col.update_note(note)
+            note = col.get_note(nid)
+            note["Open2"] = ""
+            col.update_note(note)  # 印を消しても面 2 のカードは残る
+            set_card(col, nid, 0, stab=9, eases=[3, 3])
+            ok("B 前置き: 印は空・面 2 のカードは残っている", col.db.scalar("select count() from cards where nid = ?", nid) == 2)
+        finally:
+            col.close()
+        argv = sys.argv
+        sys.argv = ["weak_open.py", "--col", col_path, "--apply"]
+        code = 0
+        try:
+            wo.main()
+        except SystemExit as e:
+            code = e.code
+        finally:
+            sys.argv = argv
+        from anki.collection import Collection
+        col = Collection(col_path)
+        try:
+            ok("B 印を書き直した面は増えに数えず、止まらずに書く", code in (0, None)
+               and col.get_note(nid)["Open2"] == "1" and col.card_count() == 2, f"code {code}")
+        finally:
+            col.close()
+    guard("B", b)
+
+    def g():
+        col = new_col("open_g.anki2")
+        try:
+            col.set_config("fsrs", True)
+            phrase = weak_item("表現", "gp")  # 面 1 穴・面 2 場面で言う
+            phrase["open"] = [2]
+            mix = weak_item("文法の取り違え", "gm")  # 面 3 場面で言う
+            mix["open"] = [2, 3]
+            import_notes(col, capture.CAPTURE_DECK, wm.build_notes([phrase, mix], []))
+            gp = col.db.scalar("select id from notes where flds like '%gp%'")
+            gm = col.db.scalar("select id from notes where flds like '%gm%'")
+            for nid, ord_, type_ in ((gp, 1, 1), (gm, 2, 2)):
+                cid = col.db.scalar("select id from cards where nid = ? and ord = ?", nid, ord_)
+                c = col.get_card(cid)
+                c.type, c.queue, c.ivl = 2, 2, 5
+                col.update_card(c)
+                ease_log(col, cid, [3, 3], type_)
+            rules = wo.load_rules()
+            _o, tags = wo.plan(col, rules)
+            ok("G 場面で言うが面 2 のノートも候補(復習の答えが続けて良い)", gp in tags, str(tags))
+            ok("G 学び直しの答え(type 2)だけで続けて良いでも候補にしない", gm not in tags, str(tags))
+        finally:
+            col.close()
+    guard("G", g)
+
+
+def t_e():
+    print("--- E 新しいカードは家のデッキの新規の先頭(ほかは動かさない)")
+
+    def e_open():
+        col = new_col("e_open.anki2")
+        try:
+            col.set_config("fsrs", True)
+            import_notes(col, capture.CAPTURE_DECK, wm.build_notes([weak_item("文法の取り違え", f"eo{i}") for i in range(3)], []))
+            nids = sorted(col.db.list("select id from notes"))
+            set_card(col, nids[0], 0, stab=9, eases=[3, 3])
+            set_card(col, nids[1], 0, stab=9, eases=[3, 3])
+            others = dict(col.db.all("select id, due from cards where type = 0"))  # 残りの新規(eo2 の面 1)
+            rules = wo.load_rules()
+            opens, tags = wo.plan(col, rules)
+            before_ids = set(col.db.list("select id from cards"))
+            wo.write(col, opens, tags, rules)
+            new = [c for c in col.db.list("select id from cards order by nid") if c not in before_ids]
+            wo.place_first(col, new)
+            dues = [col.db.scalar("select due from cards where id = ?", c) for c in new]
+            low = min(others.values())
+            ok("E 開けた面のカードは新規の先頭(元の順)・ほかの新規は動かない",
+               len(new) == 2 and dues == sorted(dues) and max(dues) < low
+               and dict(col.db.all(f"select id, due from cards where id in ({','.join(map(str, others))})")) == others,
+               f"{dues} / {others}")
+        finally:
+            col.close()
+    guard("E 開ける", e_open)
+
+    def e_rebuild():
+        col = rebuild_col("e_rb.anki2")
+        try:
+            import_notes(col, "03 すきま・自分の弱点::文法・用法", gm_notes("new", 2))  # ほかの新規カード
+            home = col.decks.id_for_name("03 すきま・自分の弱点::文法・用法")
+            rules = wo.load_rules()
+            nids = sorted(col.db.list("select id from notes"))[:3]
+            for i, nid in enumerate(nids):
+                set_card(col, nid, 0, stab=2, lapses=3 + i)
+            others = dict(col.db.all("select id, due from cards where type = 0 and did = ?", home))
+            cands = wr.candidates(col, rules, {})
+            made = wr.make_items(col, cands, rules, CFG, {}, call=Script(), table=TABLE)
+            apkg = os.path.join(TMP, "e_rb.apkg")
+            wr.build_apkg(made, rules, apkg)
+            before = wr.totals(col)
+            w = wr.write(col, made, apkg, rules, "2026-12-08")
+            probs = wr.check(col, before, made, w, rules)
+            order = [col.db.scalar("select c.due from cards c join notes n on n.id = c.nid where n.guid = ?", it["guid"])
+                     for _c, it in made]
+            ok("E 作り直したカードは家のデッキの新規の先頭(候補の順)・ほかの新規は動かない・確かめが通る",
+               probs == [] and order == sorted(order) and max(order) < min(others.values())
+               and dict(col.db.all(f"select id, due from cards where id in ({','.join(map(str, others))})")) == others,
+               f"{probs} {order} {others}")
+        finally:
+            col.close()
+    guard("E 作り直し", e_rebuild)
+
+
+# 本物の台本(main)を、作り物のコレクション(common.COL_PATH = 一時の場所)と偽の同期で回す
+class FakeSync:
+    """mode: "fail2" = 2 回目で落ちる / "noop" = 何も送らない / "send" = 送った形(usn を 0 に)"""
+    def __init__(self, mode):
+        self.mode, self.n = mode, 0
+
+    def __call__(self, col, auth, **k):
+        self.n += 1
+        if self.mode == "fail2" and self.n >= 2:
+            raise RuntimeError("偽の同期の失敗")
+        if self.mode == "send":
+            for t in ("cards", "notes", "revlog"):
+                col.db.execute(f"update {t} set usn = 0 where usn = -1")
+        return col, "NO_CHANGES"
+
+
+def run_main(module, argv, sync, logs=None):
+    saved = {n: getattr(common, n) for n in ("load_auth", "sync", "sync_media", "log")}
+    common.load_auth = lambda: object()
+    common.sync = sync
+    common.sync_media = lambda col, auth, **k: None
+    if logs is not None:
+        common.log = lambda m: (logs.append(m), saved["log"](m))
+    old = sys.argv
+    sys.argv = argv
+    code = 0
+    try:
+        module.main()
+    except SystemExit as e:
+        code = e.code
+    finally:
+        sys.argv = old
+        for n, v in saved.items():
+            setattr(common, n, v)
+    return code
+
+
+def make_real_col(build):
+    """common.COL_PATH(一時の場所)に作り物のコレクションを作る。"""
+    from anki.collection import Collection
+    for ext in ("", "-wal", "-shm"):
+        if os.path.exists(common.COL_PATH + ext):
+            os.remove(common.COL_PATH + ext)
+    os.makedirs(common.DATA_DIR, exist_ok=True)
+    col = Collection(common.COL_PATH)
+    col.decks.id(capture.CAPTURE_DECK)
+    col.set_config("fsrs", True)
+    try:
+        return build(col)
+    finally:
+        col.close()
+
+
+def t_scripts_sync():
+    print("--- I 写しから戻す道・O 送った後の送っていない行・M 作り直しの帳面と音声のキー")
+    from anki.collection import Collection
+
+    def open_col_state():
+        col = Collection(common.COL_PATH)
+        try:
+            return (col.card_count(), col.note_count(), col.db.scalar("select count() from cards where queue = -1"),
+                    sorted(col.db.list("select flds from notes")))
+        finally:
+            col.close()
+
+    def build_open(col):
+        import_notes(col, capture.CAPTURE_DECK, wm.build_notes([weak_item("文法の取り違え", "io1")], []))
+        nid = col.db.scalar("select id from notes")
+        set_card(col, nid, 0, stab=9, eases=[3, 3])
+        return nid
+
+    def i_open():
+        make_real_col(build_open)
+        before = open_col_state()
+        code = run_main(wo, ["weak_open.py", "--apply"], FakeSync("fail2"))
+        ok("I 面を開ける: 2 回目の同期で落ちたら書く前の状態(カード数・Open の印)に戻る・終了 2",
+           code == 2 and open_col_state() == before, f"code {code}")
+        logs = []
+        code = run_main(wo, ["weak_open.py", "--apply"], FakeSync("noop"), logs)
+        ok("O 面を開ける: 送った後に送っていない行が残れば止める(終了 2)", code == 2
+           and any("送っていない行" in m for m in logs), f"code {code}")
+        make_real_col(build_open)
+        code = run_main(wo, ["weak_open.py", "--apply"], FakeSync("send"))
+        ok("O 面を開ける: 送れた形なら通る", code in (0, None) and open_col_state()[0] == before[0] + 1, f"code {code}")
+    guard("I・O 面を開ける", i_open)
+
+    def build_rb(col):
+        import_notes(col, "03 すきま・自分の弱点::文法・用法", gm_notes("io", 2))
+        for nid in sorted(col.db.list("select id from notes")):
+            set_card(col, nid, 0, stab=2, lapses=3)
+
+    def i_rebuild():
+        if os.path.exists(wr.STATE_PATH):
+            os.remove(wr.STATE_PATH)
+        make_real_col(build_rb)
+        before = open_col_state()
+        s = Script()
+        saved_call = wm._default_call
+        wm._default_call = s
+        try:
+            code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("fail2"))
+            ok("I 作り直し: 2 回目の同期で落ちたら書く前の状態(カード数・ノート・保留)に戻る・終了 2",
+               code == 2 and open_col_state() == before and len(s.prompts) == 2, f"code {code} {len(s.prompts)}")
+            st = wr.load_state()
+            ok("M 作った中身は帳面に残る", sum(1 for v in st.values() if v.get("made")) == 2, str(list(st.values()))[:200])
+            s2 = Script()
+            wm._default_call = s2
+            logs = []
+            code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"), logs)
+            after = open_col_state()
+            ok("M 次の晩は帳面の中身を使い AI を呼ばない・送れたら帳面から消す",
+               code in (0, None) and not s2.prompts and not s2.k3_prompts and after[1] == before[1] + 2
+               and not any(v.get("made") for v in wr.load_state().values()), f"code {code} {after}")
+            # M 下見も帳面を読む(3 回作れなかった候補は出さない)
+            make_real_col(build_rb)
+            col = Collection(common.COL_PATH)
+            g0 = col.db.scalar("select guid from notes order by id limit 1")
+            col.close()
+            wr.save_state({g0: {"fails": 3}})
+            logs = []
+            code = run_main(wr, ["weak_rebuild.py"], FakeSync("send"), logs)
+            ok("M 下見も帳面を読み、3 回作れなかった候補は出さない", code in (0, None)
+               and any("候補 1 ノート" in m for m in logs), " / ".join(m for m in logs if "候補" in m))
+            # M 音声のキーが無ければ AI を呼ぶ前に止める
+            os.remove(wr.STATE_PATH)
+            import tts_core
+            saved_cfg = tts_core.load_config
+            tts_core.load_config = lambda: {"gemini_api_key": "k", "gemini_model": "m", "voice": "en-US-Chirp3-HD-Iapetus"}
+            s3 = Script()
+            wm._default_call = s3
+            logs = []
+            try:
+                code = run_main(wr, ["weak_rebuild.py", "--apply"], FakeSync("send"), logs)
+            finally:
+                tts_core.load_config = saved_cfg
+            ok("M 音声のキーが無ければ AI を呼ぶ前に止める(終了 2)", code == 2 and not s3.prompts
+               and any("音声の API キー" in m for m in logs), f"code {code}")
+            # O 送った後に送っていない行が残れば止める
+            if os.path.exists(wr.STATE_PATH):
+                os.remove(wr.STATE_PATH)
+            make_real_col(build_rb)
+            wm._default_call = Script()
+            logs = []
+            code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("noop"), logs)
+            ok("O 作り直し: 送った後に送っていない行が残れば止める(終了 2)", code == 2
+               and any("送っていない行" in m for m in logs), f"code {code}")
+            # J 作り直し: 表が読めなければ AI を呼ぶ前に回全体を止める
+            if os.path.exists(wr.STATE_PATH):
+                os.remove(wr.STATE_PATH)
+            make_real_col(build_rb)
+            s4 = Script()
+            wm._default_call = s4
+            saved_path = wm.KINDS_PATH
+            wm.KINDS_PATH = os.path.join(TMP, "無い.json")
+            logs = []
+            try:
+                code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"), logs)
+            finally:
+                wm.KINDS_PATH = saved_path
+            ok("J 作り直し: kinds.json が読めなければ AI を呼ばずに止める(帳面の失敗に数えない)", code == 2 and not s4.prompts
+               and not any(v.get("fails") for v in wr.load_state().values()), f"code {code}")
+        finally:
+            wm._default_call = saved_call
+    guard("I・O・M・J 作り直し", i_rebuild)
+
+
 def main():
     for t in (t_table, t_tts_fields, t_make_item, t_capture, t_open_rules, t_small_col, t_scripts_guard,
-              t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes):
+              t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes, t_k3, t_j, t_k, t_l, t_b_g, t_e, t_scripts_sync):
         t()
     print("全部 OK" if not BAD else f"NG {BAD}")
     shutil.rmtree(TMP, ignore_errors=True)

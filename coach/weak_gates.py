@@ -1,7 +1,7 @@
 """新しい型の関所(設計書「03 の作り直し」K1〜K6)。面の中身(HTML にする前の dict)を見て、落ちる理由の一覧を返す。
 
 数の線は表 LIMITS だけに置く(判定で直す時もコードは直さない)。
-K3 の「AI に表だけ解かせて答えと合うか」は呼び出しが要るので、ここでは機械で決まる所(穴の語数・選択肢の中に答えが 1 つ)だけ。
+K3 の「AI に表だけ解かせて答えと合うか」は呼び出しが要るので weak_make.solve_problems(ここでは機械で決まる所 = 穴の語数・選択肢の中に答えが 1 つ)。
 K5(音声は裏だけ)は型で守る(weak_type の表のテンプレに Say の欄が無い。試験で確かめる)。
 """
 import difflib
@@ -67,6 +67,15 @@ def _sentences(face: dict) -> list:
     return [face["example"]]
 
 
+ANSWER_FIELD = {"discriminate": "answer", "blank": "answer", "meaning": "word"}  # 面の形 → 答えの語の欄(場面で言うは無い)
+
+
+def answer_words(face: dict) -> str:
+    """面が問う答えの語(大小・句読点を外した語の並び)。答えの決まらない形は空。"""
+    k = ANSWER_FIELD.get(face.get("form"))
+    return " ".join(_words(face.get(k, ""))) if k else ""
+
+
 def _similar(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(None, " ".join(_words(a)), " ".join(_words(b))).ratio() >= LIMITS["same_sentence_ratio"]
 
@@ -99,10 +108,16 @@ def check_item(item: dict) -> dict:
         why = check_face(face)
         if why:
             out[n] = why
-    # K4 同じ文を 2 回使わない(面どうし・元の文と)
+    # K4 同じ文を 2 回使わない(面どうし・元の文と)。同じ答えの語を 2 つの面で問わない(後の面を作り直しへ。2026-12-08 夜)
     seen = []
+    seen_answers = set()
     origin = item.get("original", "")
     for n, face in enumerate(item["faces"], 1):
+        a = answer_words(face)
+        if a and a in seen_answers:
+            out.setdefault(n, []).append("K4 ほかの面と同じ答えの語")
+        if a:
+            seen_answers.add(a)
         for s in _sentences(face):
             if origin and _similar(s, origin):
                 out.setdefault(n, []).append("K4 元の文と同じ文")

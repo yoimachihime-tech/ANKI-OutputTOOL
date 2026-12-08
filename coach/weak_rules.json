@@ -9,7 +9,9 @@
   "小さい直しをカードにする回数": 2,
   "小さい直しを数える日数": 60,
   "小さい直しの記録": "small_slips.jsonl",
-  "today_pattern": {"face": 3, "streak_good": 2, "tag": "母艦::今日の型の候補"},
+  "_today_pattern": "今日の型の候補は、形が form の開いている面のカードで、復習の答え(revlog type=1)が streak_good 回続けて「良い」以上(2026-12-08 夜 G。面の番号では決めない)。",
+  "today_pattern": {"form": "say", "streak_good": 2, "tag": "母艦::今日の型の候補"},
+  "_rebuild_sources": "sources の original・corrected は元の文・直した文の欄(作り直しで K4 元の文と同じ・K6 が効く)。original_after があれば、欄の中のその区切りの後ろだけを読む(DailyConversation の Question は「指示 … <br><br>元の英文」= 2026-12-08 夜 L、本物の写しで確かめた)。",
   "rebuild": {
     "min_lapses": 3,
     "weak_opened_min_lapses": 2,
@@ -20,7 +22,7 @@
     "sources": {
       "Grammar Multi (文法・複数出題形式)": {"kind": "文法の取り違え", "fields": ["Question", "Choices", "Answer", "Why"]},
       "Grammar (文法・用法 v2)": {"kind": "文法の取り違え", "fields": ["Question", "Choices", "Answer", "Why"]},
-      "Grammar DailyConversation (日次英作文添削 v1)": {"kind": "あなたの英文の誤り", "fields": ["Question", "Answer", "Why"], "corrected": "Answer"},
+      "Grammar DailyConversation (日次英作文添削 v1)": {"kind": "あなたの英文の誤り", "fields": ["Question", "Answer", "Why"], "original": "Question", "original_after": "<br><br>", "corrected": "Answer"},
       "Basic++": {"kind": "文法の取り違え", "fields": ["Front", "Back"]},
       "Vocab (単語 v1)": {"kind": "表現", "fields": ["Word", "Meaning", "Example", "Note"]},
       "ATSU方式 (音読用・TTS対応)": {"kind": "表現", "fields": ["I1PatternEN", "I1PatternJP", "I1Ex1EN", "I1Tip"]},

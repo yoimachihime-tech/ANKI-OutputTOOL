@@ -1,0 +1,131 @@
+{
+ "_説明": "test_weak_k3.py --real で本物の AI が返した K3 の答え(ノートの名前 → 答え)。",
+ "answers": {
+  "本物の見本 suggest(主語の食い違い)": {
+   "faces": {
+    "discriminate": {
+     "answer": "A",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": true,
+     "mismatch_reason": "日本語訳の主語が彼女であるのに対し英文の主語は彼になっている"
+    },
+    "blank": {
+     "answer": "that I",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": true,
+     "mismatch_reason": "日本語訳の主語が彼であるのに対し英文の主語は彼女になっている"
+    }
+   }
+  },
+  "本物の見本 since・for(当たりでない)": {
+   "faces": {
+    "discriminate": {
+     "answer": "C",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "blank": {
+     "answer": "since",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    }
+   }
+  },
+  "本物の見本 look forward to(当たりでない)": {
+   "faces": {
+    "discriminate": {
+     "answer": "C",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "blank": {
+     "answer": "to going",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    }
+   }
+  },
+  "may・might(正解 2 つ)と時の食い違い": {
+   "faces": {
+    "discriminate": {
+     "answer": "A",
+     "two_correct": true,
+     "two_correct_reason": "mayとmightはどちらも「～かもしれない」という可能性を表すため意味的に正しい。",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "blank": {
+     "answer": "finished",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": true,
+     "mismatch_reason": "日本語訳は過去（昨日読んだ）だが英文の助動詞は未来（明日終える）であり、時制が食い違う。"
+    }
+   }
+  },
+  "Despite・In spite of(正解 2 つ)": {
+   "faces": {
+    "discriminate": {
+     "answer": "C",
+     "two_correct": true,
+     "two_correct_reason": "(A) と (B) はどちらも「〜にもかかわらず」という意味の前置詞であり、文法・意味ともに正解となる。",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "blank": {
+     "answer": "seeing",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    }
+   }
+  },
+  "to call・to phone(正解 2 つ)と数の食い違い": {
+   "faces": {
+    "discriminate": {
+     "answer": "A",
+     "two_correct": true,
+     "two_correct_reason": "(A)のto callと(C)のto phoneの両方が文法的に正しく同じ意味になる。",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "blank": {
+     "answer": "cats",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": true,
+     "mismatch_reason": "日本語訳の猫の数が3匹なのに対し英文では2匹になっており数が食い違う。"
+    }
+   }
+  },
+  "肯定と否定の食い違い": {
+   "faces": {
+    "discriminate": {
+     "answer": "A",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": true,
+     "mismatch_reason": "日本語訳は否定文だが英文は肯定文"
+    },
+    "blank": {
+     "answer": "commutes",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    }
+   }
+  }
+ }
+}

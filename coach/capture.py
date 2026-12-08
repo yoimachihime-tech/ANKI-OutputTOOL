@@ -338,6 +338,14 @@ def weak_render_error(made: dict) -> str:
     return ""
 
 
+def weak_mid_problems(col, entries: list) -> list:
+    """取り込んだ弱点のノートの型が「母艦 弱点 v1」の MODEL_ID か(同じ名前の別の型が増えたら止める。見直し K)。"""
+    import weak_make
+    import weak_type as wt
+    guids = [it.get("guid") or weak_make.guid(it) for _r, made in entries for it in made.get("weak") or []]
+    return wt.mid_problems(col, guids)
+
+
 def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=None) -> dict:
     """1 行から作る中身(JSON にできる形)。{"word": [...], "shuujuku": [...], "grammar": [...],
     "daily_rows": [...], "tips": [...]}。作れなければ例外。
@@ -802,6 +810,13 @@ def main() -> None:
         return
 
     # 2. 中身を作る(帳面にあれば使う)
+    # 弱点の型の表(kinds.json)と頼みの文が読めなければ、行の失敗に数えず回全体を止める(見直し J)
+    import weak_make
+    try:
+        weak_make.check_setup()
+    except weak_make.SetupError as e:
+        common.fail(f"弱点の型の設定を読めません(行の失敗に数えません): {e}")
+        return
     entries = []
     call_stop = ""
     for k, r in todo:
@@ -817,6 +832,12 @@ def main() -> None:
                     save_state(state)
             try:
                 st["made"] = generate_for_row(r, cfg, sheet, args.apply, before_append=note_append)
+            except weak_make.SetupError as e:
+                # 途中で表・頼みの文が読めなくなった = 行の中身の失敗ではない。数えずに回全体を止める(見直し J)
+                if args.apply:
+                    save_state(state)
+                common.fail(f"弱点の型の設定を読めません(行の失敗に数えません): {e}")
+                return
             except Exception as e:  # noqa: BLE001 — 1 行の失敗で全体を止めない
                 if st.get("append_started"):
                     # 追記した後に止まった。作り直すと二重に追記するので、ユーザーに確かめてもらう
@@ -918,6 +939,7 @@ def main() -> None:
             added_all = [c for c in target.db.list("select id from cards") if c not in before_all]
             added = place_new_cards(target, before_all)
             problems = verify(target, before, added_all, expect_notes, f"あなたが追加::{day}")
+            problems += weak_mid_problems(target, entries)  # 弱点のノートの型(見直し K)
             if res.get("全同期の印が進んだ"):
                 problems.append("取り込みで全同期の印が進んだ")
             if problems:

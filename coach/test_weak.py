@@ -49,6 +49,18 @@ ITEM_CASES = [
                                     "faces": [B("We ___ home last night.", "walked")]}, set()),
     ("K6 複数形は通る(cat → cats)", {"original": "I have two cat.", "corrected": "I have two cats.",
                                  "faces": [B("She has three ___.", "dogs")]}, set()),
+    # K4 の足し:同じノートの面どうしで答えの語が同じなら後の面を作り直しへ(2026-12-08 夜)
+    ("K4 同じ答えの語(見分けると穴)", {"faces": [
+        D("I am very ___ in science.", ["interest", "interested", "interesting"], "interested"),
+        B("She is ___ in her new job.", "interested")]}, {"K4"}),
+    ("K4 同じ答えの語(大小・句読点の違いも同じ)", {"faces": [
+        D("___ two years, he lived here.", ["Since", "For"], "For"), B("We waited ___ an hour.", "for.")]}, {"K4"}),
+    ("K4 答えの語が違えば通る(for と since)", {"faces": [
+        D("I have lived here ___ five years.", ["since", "for"], "for"), B("She has been busy ___ Monday.", "since")]}, set()),
+    ("K4 場面で言う(答えの語が無い)は数えない", {"faces": [
+        B("Let me check and ___ you.", "get back to"),
+        {"form": "say", "pattern": "get back to", "topics": ["a"], "samples": ["I'll call you back tomorrow.", "x"],
+         "checks": ["c"]}]}, set()),
     ("K6 文法の直しは通る", {"original": "I have lived here since three years.", "corrected": "I have lived here for three years.",
                           "faces": [D("We have known her ___ ten years.", ["since", "for"], "for")]}, set()),
 ]

@@ -16,7 +16,7 @@ COL_PATH = os.path.join(DATA_DIR, "collection.anki2")
 AUTH_PATH = os.path.join(DATA_DIR, "auth.json")
 BACKUP_DIR = os.path.join(DATA_DIR, "backup")
 LOG_PATH = os.path.join(DATA_DIR, "coach.log")
-MAX_BACKUPS = 14
+MAX_BACKUPS = 49  # 1 日の最多(夜 5 本・朝 2 本 = 7)× 7 日 = 7 日分戻れる(2026-12-08 夜 N。1 本 約 24 MB → 約 1.2 GB)
 
 
 class CoachStop(Exception):

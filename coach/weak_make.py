@@ -29,27 +29,67 @@ FORM_SCHEMAS = {
     "meaning": {"word": S, "example": S, "answer": S},
 }
 MIN_LIST = {"choices": 2, "topics": 1, "samples": 1, "checks": 1}
+BOOL = {"type": "BOOLEAN"}
+# K3 の答えの形(面ごと)。AI に表だけを解かせる(2026-12-08 夜)
+SOLVE_FACE = {"answer": S, "two_correct": BOOL, "two_correct_reason": S, "mismatch": BOOL, "mismatch_reason": S}
+
+
+class SetupError(ValueError):
+    """種類の表・頼みの文が読めない(行の中身ではなく設定の失敗)。取り込み・作り直しは回全体を止める(見直し J)。"""
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise SetupError(f"頼みの文を読めません: {path}: {e}") from e
 
 
 def load_table(path: str = None) -> dict:
-    with open(path or KINDS_PATH, encoding="utf-8") as f:
-        t = json.load(f)
+    try:
+        with open(path or KINDS_PATH, encoding="utf-8") as f:
+            t = json.load(f)
+    except (OSError, ValueError) as e:
+        raise SetupError(f"kinds.json を読めません: {e}") from e
+    if not isinstance(t, dict) or not isinstance(t.get("kinds"), dict) or not isinstance(t.get("forms"), dict):
+        raise SetupError("kinds.json に kinds・forms がありません")
     for name, k in t["kinds"].items():
         for form in k["faces"]:
             if form not in FORM_SCHEMAS:
-                raise ValueError(f"kinds.json: 種類「{name}」の面の形「{form}」がありません")
+                raise SetupError(f"kinds.json: 種類「{name}」の面の形「{form}」がありません")
         if not 1 <= len(k["faces"]) <= 4:
-            raise ValueError(f"kinds.json: 種類「{name}」の面が 1〜4 でない")
+            raise SetupError(f"kinds.json: 種類「{name}」の面が 1〜4 でない")
+        if len(set(k["faces"])) != len(k["faces"]):
+            raise SetupError(f"kinds.json: 種類「{name}」に同じ面の形が 2 つある")  # 答えの形は面の形で引くため
     records = t.get("records", {})
     for name, r in records.items():
         if name in t["kinds"] or name == OLD:
-            raise ValueError(f"kinds.json: 記録の行き先「{name}」が種類と同じ名前")
+            raise SetupError(f"kinds.json: 記録の行き先「{name}」が種類と同じ名前")
         if not (isinstance(r, dict) and r.get("file")):
-            raise ValueError(f"kinds.json: 記録の行き先「{name}」に file がありません")
+            raise SetupError(f"kinds.json: 記録の行き先「{name}」に file がありません")
     for src, dst in t.get("routes", {}).items():
         if dst != OLD and dst not in t["kinds"] and dst not in records:
-            raise ValueError(f"kinds.json: 経路「{src}」の行き先「{dst}」が種類にも記録にもありません")
+            raise SetupError(f"kinds.json: 経路「{src}」の行き先「{dst}」が種類にも記録にもありません")
+    solve = t.get("solve")
+    if solve is not None:
+        if not (isinstance(solve, dict) and solve.get("prompt") and isinstance(solve.get("forms"), list)):
+            raise SetupError("kinds.json: solve に prompt・forms がありません")
+        for form in solve["forms"]:
+            if form not in FORM_SCHEMAS:
+                raise SetupError(f"kinds.json: solve の面の形「{form}」がありません")
     return t
+
+
+def check_setup(table: dict = None) -> dict:
+    """AI を呼ぶ前に、種類の表と使う頼みの文を全部読んで確かめる(読めなければ SetupError = 回全体を止める。見直し J)。"""
+    table = table or load_table()
+    paths = [COMMON_PROMPT, REDO_PROMPT] + [os.path.join(HERE, k["prompt"]) for k in table["kinds"].values()]
+    if table.get("solve"):
+        paths.append(os.path.join(HERE, table["solve"]["prompt"]))
+    for p in paths:
+        _read(p)
+    return table
 
 
 def record_dest(to: str, table: dict):
@@ -83,7 +123,7 @@ def face_spec(forms: list, table: dict, numbers: list = None) -> str:
 
 def _prompt(path: str, **values) -> str:
     import gemini_client as gc
-    return gc._fill_placeholders(gc._load_shared_prompt(path), **values)
+    return gc._fill_placeholders(_read(path), **values)
 
 
 def _default_call(prompt, api_key, model, response_schema=None):
@@ -159,6 +199,94 @@ def face_problems(faces: list, original: str = "") -> dict:
     return probs
 
 
+# ---------------------------------------------------------------------------
+# K3:AI に表だけ解かせる(2026-12-08 夜)
+# ---------------------------------------------------------------------------
+def solve_schema(forms: list) -> dict:
+    face = {"type": "OBJECT", "properties": SOLVE_FACE, "required": list(SOLVE_FACE)}
+    return {"type": "OBJECT", "properties": {"faces": {"type": "OBJECT", "properties": {f: face for f in forms},
+                                                       "required": list(forms)}}, "required": ["faces"]}
+
+
+def is_solve_schema(schema) -> bool:
+    try:
+        faces = schema["properties"]["faces"]["properties"]
+        return bool(faces) and all("two_correct" in v["properties"] for v in faces.values())
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def solve_text(face: dict) -> str:
+    """表に見える物だけ(答え・裏・見本は渡さない)。"""
+    import weak_type as wt
+    f = face["form"]
+    head = f"### {f}({wt.FORM_LABEL.get(f, f)})"
+    if f == "discriminate":
+        opts = " ".join(f"({chr(65 + i)}) {c}" for i, c in enumerate(face["choices"]))
+        return f"{head}\n日本語訳: {face['ja']}\n英文: {face['sentence']}\n選択肢: {opts}\n問い: ___ に入る物を選択肢から 1 つ選ぶ"
+    if f == "blank":
+        n = len(face["answer"].split())
+        return (f"{head}\n日本語訳: {face['ja']}\n英文: {wt.fill(face['sentence'], wt.hint_for(face['answer']))}\n"
+                f"問い: 頭文字と下線の所に入る語({n} 語)を答える")
+    raise ValueError(f"K3 で解けない面の形: {f}")
+
+
+CHOICE_MARK_RE = re.compile(r"^\s*\(?[A-Da-d]\)\s*")
+CHOICE_LETTER_RE = re.compile(r"\s*\(?([A-Da-d])\)?\.?\s*")
+
+
+def judge_solved(face: dict, r) -> list:
+    """K3 の 1 つの面の答え → 落ちる理由(空なら通る)。答えが無ければ None(判定できず)。"""
+    import weak_gates as g
+    if not isinstance(r, dict) or not _clean(r.get("answer")):
+        return None
+    got = _clean(r["answer"])
+    letter = CHOICE_LETTER_RE.fullmatch(got)
+    if face["form"] == "discriminate" and letter and got.lower() not in [c.lower() for c in face["choices"]] \
+            and ord(letter.group(1).upper()) - 65 < len(face["choices"]):
+        got = face["choices"][ord(letter.group(1).upper()) - 65]  # 記号だけで答えた(A・(C) など)= 見せた並びの選択肢
+    else:
+        got = CHOICE_MARK_RE.sub("", got)
+    why = []
+    want_w, got_w = g.WORD_RE.findall(face["answer"].lower()), g.WORD_RE.findall(got.lower())
+    if face["form"] == "blank" and len(got_w) == len(want_w) and all(
+            len(w) > 1 and x == w[1:] for x, w in zip(got_w, want_w)):
+        got_w = want_w  # 頭文字を除いた下線の所だけで答えた(c_______ → ommutes)= 同じ答え
+    if got_w != want_w:
+        why.append(f"K3 AI の答え「{got}」が正解「{face['answer']}」と違う")
+    if face["form"] == "discriminate" and r.get("two_correct") is True:
+        why.append(f"K3 正解になりうる選択肢が 2 つ以上: {_clean(r.get('two_correct_reason'))}")
+    if r.get("mismatch") is True:
+        why.append(f"K3 日本語訳と英文の食い違い: {_clean(r.get('mismatch_reason'))}")
+    return why
+
+
+def solve_problems(faces: list, positions, call, api_key: str, model: str, table: dict) -> tuple:
+    """faces: [(形, 面 or None)]。positions の面のうち表の solve.forms の物を、1 回の呼び出しでまとめて解かせる。
+    返り値 ({位置: [理由]}, [判定できなかった位置], 呼んだか)。呼ぶ段の失敗(上限・回線)はそのまま投げる。"""
+    spec = table.get("solve")
+    if not spec:
+        return {}, [], False
+    todo = [i for i in positions if faces[i][1] is not None and faces[i][0] in spec["forms"]]
+    if not todo:
+        return {}, [], False
+    forms = [faces[i][0] for i in todo]
+    text = _prompt(os.path.join(HERE, spec["prompt"]), faces="\n\n".join(solve_text(faces[i][1]) for i in todo))
+    try:
+        raw = _parse(call(text, api_key, model, response_schema=solve_schema(forms)))
+    except ValueError:
+        return {}, list(todo), True  # 答えが読めない = 落とさない(判定できず)
+    got = raw.get("faces") if isinstance(raw.get("faces"), dict) else {}
+    probs, unjudged = {}, []
+    for i in todo:
+        why = judge_solved(faces[i][1], got.get(faces[i][0]))
+        if why is None:
+            unjudged.append(i)
+        elif why:
+            probs[i] = why
+    return probs, unjudged, True
+
+
 def small_fix(original: str, corrected: str) -> str:
     """K6(大小・句読点・空白だけの直し)に当たれば理由。AI を呼ぶ前に見る。小さい直しの数えは取り込み(capture)。"""
     import weak_gates as g
@@ -187,7 +315,14 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
     raw_faces = raw.get("faces") if isinstance(raw.get("faces"), dict) else {}
     faces = [(f, normalize_face(f, raw_faces.get(f), seed)) for f in forms]
     probs = face_problems(faces, original)
+    # K3:機械の関所を通った面を、まとめて 1 回 AI に解かせる
+    k3, unjudged, _called = solve_problems(faces, [i for i in range(len(faces)) if i not in probs], call, api_key, model,
+                                           table)
+    k3_log = {"fails": [[forms[i], k3[i]] for i in sorted(k3)], "unjudged": [forms[i] for i in unjudged]}
+    for i, rs in k3.items():
+        probs.setdefault(i, []).extend(rs)
     redone = []
+    k3_bad = {}
     if probs:
         bad = sorted(probs)
         redone = [forms[i] for i in bad]
@@ -203,8 +338,15 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
         raw2_faces = raw2.get("faces") if isinstance(raw2.get("faces"), dict) else {}
         for i in bad:
             faces[i] = (forms[i], normalize_face(forms[i], raw2_faces.get(forms[i]), seed))
-    # まだ落ちる面を外す(1 つずつ外して見直す = 外した面との K4 で落ちていた面は残る)
-    dropped = []
+        # 作り直した面のうち機械の関所を通った物だけ、もう 1 回 K3(まだ落ちれば外す)
+        after = face_problems(faces, original)
+        k3_bad, unj2, _called = solve_problems(faces, [i for i in bad if i not in after], call, api_key, model, table)
+        k3_log["redo_fails"] = [[forms[i], k3_bad[i]] for i in sorted(k3_bad)]
+        k3_log["unjudged"] += [forms[i] for i in unj2]
+    # まだ落ちる面を外す。先に K3 で落ちた面、次に機械の関所(1 つずつ外して見直す = 外した面との K4 で落ちていた面は残る)
+    dropped = [[faces[i][0], k3_bad[i]] for i in sorted(k3_bad)]
+    for i in sorted(k3_bad, reverse=True):
+        faces.pop(i)
     while True:
         probs = face_problems(faces, original)
         if not probs:
@@ -216,7 +358,7 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
         raise ValueError("関所で全部の面が落ちました: " + " / ".join(f"{f}: {' '.join(r)}" for f, r in dropped))
     item = {"key": _clean(raw.get("key")) or guid_src[:30], "kind": kind, "why": _clean(raw.get("why")),
             "detail": _clean(raw.get("detail")), "source": source, "faces": [f for _form, f in faces],
-            "original": original, "guid_src": guid_src, "redone": redone, "dropped": dropped}
+            "original": original, "guid_src": guid_src, "redone": redone, "dropped": dropped, "k3": k3_log}
     try:
         import weak_type as wt
         wt.note_fields(item)  # 組み立ての前に試しに描く。落ちたらこの行の失敗(ほかの行は続く。見直し S1)

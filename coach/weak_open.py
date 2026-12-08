@@ -2,7 +2,8 @@
 
 - 面 n−1 のカードが育ったら(安定度・直近の答え・忘れの数)、ノートの Open n に印を書く。印が入ると Anki が
   面 n のカードを同じデッキに作る(型のテンプレが {{#Openn}} で囲んである)。1 晩に 1 ノート 1 面まで。
-- 面 3 で続けて「良い」以上 → 札「母艦::今日の型の候補」(05 の今日の型へ上げる候補)。
+- 形が「場面で言う」の面で、復習の答えが続けて「良い」以上 → 札「母艦::今日の型の候補」(05 の今日の型へ上げる候補。見直し G)。
+- 開けて生えたカードは家のデッキの新規の先頭に出す(ユーザーの決め E)。送った後に送っていない行 0 を見る(見直し O)。
 - 段と上がる決まりの値は表 weak_rules.json(判定で直す時もコードは直さない)。
 
 既定は下見。--apply で書く前の写しを取り、書いて確かめ、ふつうの同期で送る。--col で写しに回す(同期しない)。
@@ -35,7 +36,10 @@ def card_state(col, cid: int) -> dict:
     ms = getattr(card, "memory_state", None)
     stab = float(ms.stability) if ms and getattr(ms, "stability", 0) else float(card.ivl)  # FSRS が無ければ間隔
     eases = list(col.db.list("select ease from revlog where cid = ? and ease between 1 and 4 order by id", cid))
-    return {"type": card.type, "queue": card.queue, "stability": stab, "lapses": card.lapses, "eases": eases}
+    # 今日の型の候補の「続けて良い」は復習の答え(type = 1)だけで数える(学び直し・フィルターの答えは入れない。見直し G)
+    review = list(col.db.list("select ease from revlog where cid = ? and type = 1 and ease between 1 and 4 order by id", cid))
+    return {"type": card.type, "queue": card.queue, "stability": stab, "lapses": card.lapses, "eases": eases,
+            "review_eases": review}
 
 
 def should_open(rule: dict, st: dict) -> bool:
@@ -51,8 +55,17 @@ def should_open(rule: dict, st: dict) -> bool:
 
 
 def good_streak(st: dict, n: int) -> bool:
-    """直近 n 回の答えが全部「良い」(3)以上。"""
-    return len(st["eases"]) >= n and all(e >= 3 for e in st["eases"][-n:]) and st["queue"] != -1
+    """直近 n 回の復習の答えが全部「良い」(3)以上(review_eases が無い様子は eases)。"""
+    es = st.get("review_eases", st["eases"])
+    return len(es) >= n and all(e >= 3 for e in es[-n:]) and st["queue"] != -1
+
+
+def say_face(values: dict, form: str) -> int:
+    """形が form の、開いている面の番号(面 1 か Open の印がある面)。無ければ 0(見直し G = 面の番号で決めない)。"""
+    for n in range(1, wt.N_FACES + 1):
+        if wt.face_form(values, n) == form and (n == 1 or values.get(f"Open{n}")):
+            return n
+    return 0
 
 
 def plan(col, rules: dict) -> tuple:
@@ -75,7 +88,8 @@ def plan(col, rules: dict) -> tuple:
                 opens.append((nid, n))
             break  # 開けていない一番前の面だけを見る(1 晩に 1 面まで)
         if tp:
-            cid = cards.get(tp["face"] - 1)
+            n_tp = say_face(v, tp["form"])
+            cid = cards.get(n_tp - 1) if n_tp else None
             if cid is not None and tp["tag"].lower() not in ntags.lower().split() \
                     and good_streak(card_state(col, cid), tp["streak_good"]):
                 tags.append(nid)
@@ -98,10 +112,48 @@ def write(col, opens: list, tags: list, rules: dict) -> None:
         col.update_note(note)
 
 
-def check(col, before: tuple, opens: list, rules: dict) -> list:
+def fresh_faces(col, opens: list) -> list:
+    """開ける面のうち、まだカードが無い物(印を消して書き直した面はカードが残っている = 増えない。見直し B)。"""
+    return [(nid, n) for nid, n in opens if not col.db.scalar("select 1 from cards where nid = ? and ord = ?", nid, n - 1)]
+
+
+def place_first(col, cids: list) -> int:
+    """新しいカードを、家のデッキの今の新規の先頭に出す(ユーザーの決め E)。並びは cids の順。
+    家のデッキごとに、ほかの新規カードの最小の due より小さい値を入れる(ほかのカードは動かさない = shift しない)。
+    最小が 0 に近いと due は負になる(Anki の新規の並びは due の小さい順なので先頭に出る)。動かした枚数を返す。"""
+    if not cids:
+        return 0
+    q = ",".join(map(str, cids))
+    home = dict(col.db.all(f"select id, case when odid then odid else did end from cards where id in ({q}) and type = 0"))
+    moved = 0
+    for did in dict.fromkeys(home[c] for c in cids if c in home):
+        mine = [c for c in cids if home.get(c) == did]
+        low = col.db.scalar(f"select min(due) from cards where type = 0 and (case when odid then odid else did end) = ? "
+                            f"and id not in ({q})", did)
+        if low is None:
+            continue  # ほかに新規が無い = もう先頭
+        for i, cid in enumerate(mine):
+            card = col.get_card(cid)
+            due = low - len(mine) + i
+            if card.odid:
+                card.odue = due
+            else:
+                card.due = due
+            col.update_card(card)
+            moved += 1
+    return moved
+
+
+def unsent(col) -> int:
+    """送っていない行(usn = -1)の数。送った後に 0 であること(見直し O)。"""
+    return col.db.scalar("select count() from cards where usn = -1") + col.db.scalar("select count() from notes where usn = -1")
+
+
+def check(col, before: tuple, opens: list, rules: dict, fresh: list = None) -> list:
     after = totals(col)
     p = []
-    want = (before[0] + len(opens), before[1], before[2], before[3])
+    fresh = opens if fresh is None else fresh
+    want = (before[0] + len(fresh), before[1], before[2], before[3])
     if after != want:
         p.append(f"数(カード・ノート・記録・全同期の印)が {want} のはずが {after}")
     for nid, n in opens:
@@ -148,11 +200,17 @@ def main() -> None:
             common.log("下見だけです(--apply で書きます)")
             return
         before = totals(col)
+        fresh = fresh_faces(col, opens)
         if auth:
             col, dst = common.backup(col, "before_weak_open")
         try:
+            before_ids = set(col.db.list("select id from cards"))
             write(col, opens, tags, rules)
-            problems = check(col, before, opens, rules)
+            order = {nid_n: i for i, nid_n in enumerate(opens)}
+            new = sorted(col.db.all("select id, nid, ord from cards where id not in (%s)" % (",".join(map(str, before_ids)) or "0")),
+                         key=lambda r: order.get((r[1], r[2] + 1), len(order)))
+            place_first(col, [r[0] for r in new])
+            problems = check(col, before, opens, rules, fresh)
             if problems:
                 raise common.CoachStop("確かめで食い違い(送っていない): " + " / ".join(problems))
         except BaseException:
@@ -171,6 +229,9 @@ def main() -> None:
                 tidy_cards.restore(dst)
                 col = common.open_col()
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+            left = unsent(col)
+            if left:
+                raise common.CoachStop(f"送っていない行が {left} 残った")
         common.log(f"03 の面を開けました: {len(opens)} 面・札 {len(tags)}" + ("・AnkiWeb へ送りました" if auth else ""))
     except common.CoachStop as e:
         common.fail(str(e))

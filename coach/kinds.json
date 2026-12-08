@@ -11,6 +11,8 @@
     "say": "場面で言う: pattern は使う型(英語。例: get back to + 人)。topics は日本語のお題 4 つ(日替わりで 1 つ出る。それぞれ違う場面)。samples は型を使った英語の見本 3 つ(1 つ目が音声になる・ほかの面の文と同じにしない)。checks は言えたかを見る日本語のチェック 2 つ。",
     "meaning": "意味: word は学ぶ英語の語句。example は word を使った新しい英文 1 つ。answer はこの文での word の意味(日本語・短く)。"
   },
+  "_solve": "関所 K3(AI に表だけ解かせる。2026-12-08 夜)。forms の形の面を、ノート 1 つにつき 1 回の呼び出しでまとめて解かせ、答えが合わない・正解が 2 つ以上・訳と英文の食い違いを落とす。答えが 1 つに決まらない形(場面で言う)・日本語で比べられない形(意味)は入れない。",
+  "solve": {"prompt": "prompts/weak_solve.txt", "forms": ["discriminate", "blank"]},
   "_records": "記録だけの行き先(2026-12-08 夜 U1)。経路の行き先がここにあれば、カードは作らず file(%LOCALAPPDATA%/AnkiCoach の下)に 1 行 1 件で記録する。新しい行き先 = ここに 1 行。",
   "records": {
     "記録だけ": {"file": "done_sentences.jsonl"}
