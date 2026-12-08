@@ -18,6 +18,9 @@ SETS = {
         # Web ツールの予定と判断の画面との受け渡し(publish.py。隠しタブ _Coach。DESIGN.md の「Web ツールを「予定と判断」の画面に」)
         ("予定と判断の答えを読む", ["publish.py", "--pull"], 10),
         ("取り込み(フォーム → カード)", ["capture.py", "--apply"], 180),
+        # 03 弱点 v1(DESIGN.md の「03 弱点」)。新しいカードにも裏の基準の 1 行が付くよう、その段より前に
+        ("03 弱点の面を開ける", ["weak_open.py", "--apply"], 20),
+        ("03 忘れたカードの作り直し", ["weak_rebuild.py", "--apply"], 30),
         ("裏のボタンの基準の 1 行", ["button_rule.py", "--apply"], 20),
         ("今日の 1 本", ["today_pick.py", "--apply"], 20),
         # 使い方のカード(guide_card.py)は外した = そのノートは予定カードに作り替え、持ち主は朝の board.py(2026-12-08)
