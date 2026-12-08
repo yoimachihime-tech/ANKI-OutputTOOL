@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
 SKIP_ROWS = ("05 夜・出口", "99 倉庫(出さない)")
+OWN_PRESS_FIELD = "押し方"
 RULE = "押し方:もう一度 = できなかった ・ 難しい = できたが、きつかった ・ 正解 = できた ・ 簡単 = 楽すぎた"
 START, END = "<!--btnrule-->", "<!--/btnrule-->"
 BLOCK = (f'{START}<div class="btnrule" style="margin-top:18px;font-size:12px;opacity:.55;text-align:center">'
@@ -41,9 +42,11 @@ def target_mids(col) -> list:
         if did:
             skip += [did] + [c[1] for c in col.decks.children(did)]
     q = ",".join(str(x) for x in skip) or "0"
-    return [r[0] for r in col.db.all(
+    mids = [r[0] for r in col.db.all(
         f"select distinct n.mid from cards c join notes n on n.id = c.nid "
         f"where c.queue >= 0 and c.did not in ({q}) and c.odid not in ({q})")]
+    # 自分の「押し方」の欄を持つ型(05 の合図・00 の使い方)は、その欄が押し方を言うので足さない
+    return [m for m in mids if OWN_PRESS_FIELD not in [f["name"] for f in col.models.get(m)["flds"]]]
 
 
 def plan(col, remove: bool = False) -> list:

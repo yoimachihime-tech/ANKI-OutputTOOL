@@ -15,6 +15,7 @@ STEPS = [
     ("取り込み(フォーム → カード)", ["capture.py", "--apply"]),
     ("裏のボタンの基準の 1 行", ["button_rule.py", "--apply"]),
     ("今日の 1 本", ["today_pick.py", "--apply"]),
+    ("00 の使い方のカード(押されていたら新規に戻す)", ["guide_card.py", "--apply"]),
 ]
 
 
