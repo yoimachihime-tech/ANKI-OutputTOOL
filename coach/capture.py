@@ -196,6 +196,37 @@ def is_call_error(e: BaseException) -> bool:
     return isinstance(e, HttpError)
 
 
+GROUP_PROMPT = """You group English expressions for flashcards. A learner sent these expressions:
+{items}
+
+Put expressions in the same group ONLY when they are closely related and worth studying side by side
+(variants of the same phrase, near-synonyms that are easy to confuse, or a contrasting pair).
+Unrelated expressions must each be in their own group. If unsure, keep them separate.
+Return every number exactly once."""
+GROUP_SCHEMA = {"type": "OBJECT", "properties": {"groups": {"type": "ARRAY", "items": {
+    "type": "ARRAY", "items": {"type": "INTEGER"}}}}, "required": ["groups"]}
+
+
+def group_phrases(phrases: list, key: str, model: str) -> list:
+    """似た表現だけを同じ組にする(2026-12-08 のユーザーの決め:イ)。返り値は phrases の位置の組のリスト。
+    AI の答えが崩れている(番号の抜け・重なり)時は全部別々にする(ユーザーの決め「迷ったら別々」)。
+    呼ぶ段の失敗(上限・回線)はそのまま投げる = 行の失敗に数えず、夜をまたいでやり直す。"""
+    if len(phrases) < 2:
+        return [list(range(len(phrases)))]
+    import gemini_client as gc
+    text = gc.call_gemini(GROUP_PROMPT.format(items="\n".join(f"{i + 1}. {p}" for i, p in enumerate(phrases))),
+                          key, model, response_schema=GROUP_SCHEMA)
+    separate = [[i] for i in range(len(phrases))]
+    try:
+        groups = [[int(n) - 1 for n in g] for g in json.loads(text)["groups"] if g]
+    except (ValueError, KeyError, TypeError):
+        return separate
+    flat = sorted(i for g in groups for i in g)
+    if flat != list(range(len(phrases))):
+        return separate
+    return groups
+
+
 def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=None) -> dict:
     """1 行から作る中身(JSON にできる形)。{"word": [...], "shuujuku": [...], "grammar": [...],
     "daily_rows": [...], "tips": [...]}。作れなければ例外。
@@ -215,7 +246,9 @@ def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=Non
         out["word"] = [res[0]]
     elif kind == "表現":
         phrases = [p.strip() for p in text.splitlines() if p.strip()]
-        out["shuujuku"] = [gc.generate_shuujuku_item_from_phrases(phrases, key, model)]
+        # 似た表現だけを 1 枚にまとめ、ほかは別々のカードにする(2026-12-08 のユーザーの決め:イ)
+        out["shuujuku"] = [gc.generate_shuujuku_item_from_phrases([phrases[i] for i in g], key, model)
+                           for g in group_phrases(phrases, key, model)]
     elif kind == "文法の質問":
         q = text if not ctx else f"{text}\n(文脈: {ctx})"
         out["grammar"] = gc.generate_grammar_multi_items_from_question(q, key, model)
