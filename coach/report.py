@@ -1,0 +1,475 @@
+"""S5 週の報告と 2 週の提案(決めは DESIGN.md の「S5 週の報告と 2 週の提案」)。
+
+- 週の報告 = 土曜の朝に、その前の 7 日(土〜金)をまとめる。学習の予定の日は plan_rules.json の目安の分で決め、
+  目安の分が 0 の日に答えた分は「おまけ」(曜日の名前で場合分けしない)。連続の日数・×は出さない。
+- 2 週の提案 = 表 report_rules.json の「量の決め方」の行を上から見て、最初に当たった 1 つだけ(つまみは 1 つ)。
+- 数えは count_days.count の 1 本だけ(board.Days に入れて week / planned_min / kinds_of を使い回す)。
+- Anki には何も書かない。今の回は写し(--col)だけで回す(本物・同期・シートへは、DESIGN のつなぐ案で後から)。
+
+--col 写し --week-of 日付 で、画面と %LOCALAPPDATA%\\AnkiCoach\\report_YYYY-MM-DD.txt(報告の日)へ。
+--propose-on 日付 で、その朝の提案の 1 行と、表の行ごとの 当たり・外れ・わからない を出す。
+"""
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import statistics
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.dirname(HERE))
+import board  # noqa: E402
+import common  # noqa: E402
+import count_days  # noqa: E402
+
+RULES_PATH = os.path.join(HERE, "report_rules.json")
+PROPOSAL_SPAN = 42  # 学習の日 10 日・2 週の 04・2 回続いた休み明けが入る長さ(連休があっても)
+WEEK_SPAN = 7
+
+
+def load_rules() -> dict:
+    with open(RULES_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---- 数え(count_days の答えを board.Days に入れる。数え方は 1 つ) ----
+
+def days_from_result(res: dict, plan_rules: dict):
+    """count_days.count の答え(または同じ形の偽の辞書)を board.Days に入れる(Days の中身は同じ形)"""
+    d = board.Days.__new__(board.Days)
+    d.by = {x["日"]: x for x in res["日"]}
+    d.rules = plan_rules
+    d.rollover = res.get("切り替え時", 4)
+    return d
+
+
+def days_from_col(col, last_day: dt.date, span: int, plan_rules: dict):
+    return days_from_result(count_days.count(col, today=last_day, span=span), plan_rules)
+
+
+def first_day(days) -> dt.date:
+    return dt.date.fromisoformat(min(days.by))
+
+
+def planned(days, d: dt.date) -> bool:
+    return board.planned_min(days.rules, d) > 0
+
+
+def studied(days, d: dt.date) -> bool:
+    return days.get(d)["学習"]
+
+
+def study_days(days, before: dt.date, n: int) -> list:
+    """before より前の、学習の予定の日で答えた日(新しい順に n 日まで)"""
+    out, d, start = [], before - dt.timedelta(days=1), first_day(days)
+    while d >= start and len(out) < n:
+        if planned(days, d) and studied(days, d):
+            out.append(d)
+        d -= dt.timedelta(days=1)
+    return out
+
+
+def planned_days(days, before: dt.date, n: int) -> list:
+    out, d, start = [], before - dt.timedelta(days=1), first_day(days)
+    while d >= start and len(out) < n:
+        if planned(days, d):
+            out.append(d)
+        d -= dt.timedelta(days=1)
+    return out
+
+
+def row_val(days, d: dt.date, head: str, key: str) -> float:
+    return days.get(d)["行"].get(head, {}).get(key, 0)
+
+
+# ---- 週の報告 ----
+
+def report_day_of(week_of: dt.date) -> dt.date:
+    """その週(月曜はじまり)の報告の日 = 月曜 + 5 日の朝(土曜の早朝の回)"""
+    return week_of - dt.timedelta(days=week_of.weekday()) + dt.timedelta(days=5)
+
+
+def week_numbers(days, report_day: dt.date, until: dt.date, *, write3: set = None, learned: int = None,
+                 pick: dict = None) -> dict:
+    """report_day の朝から見た前の 7 日。until より後の日は「まだ」(数えない・休みにしない)"""
+    start = report_day - dt.timedelta(days=WEEK_SPAN)
+    last = min(report_day - dt.timedelta(days=1), until)
+    a, b = days.week(start, last) if last >= start else (0, 0)
+    main, extra, later = [], [], []
+    d = start
+    while d < report_day:
+        if d > until:
+            if planned(days, d):
+                later.append(d)
+        elif planned(days, d):
+            main.append(d)
+        elif studied(days, d):
+            extra.append(d)
+        d += dt.timedelta(days=1)
+    done = [d for d in main if studied(days, d)]
+    mins = [days.get(d)["分"] for d in done]
+    rows = {}
+    for d in main:
+        for head, v in days.get(d)["行"].items():
+            if head == "00":
+                continue
+            r = rows.setdefault(head, {"枚": 0, "分": 0.0})
+            r["枚"] += v["枚"]
+            r["分"] += v["分"]
+    return {
+        "報告の日": report_day, "始め": start, "終わり": report_day - dt.timedelta(days=1), "数えた最後": last,
+        "やった日": a, "予定の日": b, "自動の休み": b - a, "まだ": later,
+        "中央の分": statistics.median(mins) if mins else None, "最大の分": max(mins) if mins else None,
+        "行": dict(sorted(rows.items())),
+        "合計の枚": sum(days.get(d)["枚"] for d in main), "合計の分": round(sum(days.get(d)["分"] for d in main), 1),
+        "昼の声": sum(1 for d in done if row_val(days, d, "02", "枚") > 0),
+        "夜の 3 文": None if write3 is None else sum(1 for d in main if d in write3),
+        "おまけ": [(d, days.get(d)["枚"], days.get(d)["分"]) for d in extra],
+        "覚えた": learned, "今日の 1 本": pick,
+    }
+
+
+def md(d: dt.date) -> str:
+    return f"{d.month}/{d.day}({board.WEEK[d.weekday()]})"
+
+
+def n_min(x) -> str:
+    return f"{int(math.floor(x + 0.5))} 分"  # 四捨五入(round は 40.5 を 40 にする)
+
+
+def week_text(nums: dict, next_proposal: dt.date = None) -> str:
+    n = nums
+    lines = [f"週の報告 {md(n['報告の日'])}の朝 ・ {md(n['始め'])}〜{md(n['終わり'])}"]
+    days_line = f"今週 {n['やった日']}/{n['予定の日']} 日 ・ 自動の休み {n['自動の休み']} 日"
+    if n["まだ"]:
+        days_line += f"({md(n['まだ'][0])}〜{md(n['まだ'][-1])} はまだ)"
+    lines.append(days_line)
+    if n["中央の分"] is not None:
+        lines.append(f"1 日の合計:中央 {n_min(n['中央の分'])} ・ 最大 {n_min(n['最大の分'])}(学習の日 {n['やった日']} 日)")
+    else:
+        lines.append("1 日の合計:学習の日がまだありません")
+    if n["行"]:
+        lines.append("行ごと:" + " / ".join(f"{h} {v['枚']} 枚 {n_min(v['分'])}" for h, v in n["行"].items()))
+    w3 = "—" if n["夜の 3 文"] is None else f"{n['夜の 3 文']} 日"
+    lines.append(f"昼の声 {n['昼の声']} 日 ・ 夜の 3 文 {w3}")
+    if n["覚えた"] is not None:
+        lines.append(f"覚えたカード(03・04 で間隔が 21 日以上になった):{n['覚えた']} 枚")
+    p = n["今日の 1 本"]
+    if p:
+        pressed = "・".join(f"{k} {v}" for k, v in p["押した"].items()) or "押していない"
+        lines.append(f"今日の 1 本:{p['段']}・この週に押したボタン:{pressed}")
+    if n["おまけ"]:
+        lines.append("おまけ(休みの日にやった分):" + " / ".join(f"{md(d)} {c} 枚 {n_min(m)}" for d, c, m in n["おまけ"]))
+    if next_proposal:
+        lines.append(f"次の提案:{md(next_proposal)}から(片付けの日・休みの日なら次の日)")
+    return "\n".join(lines)
+
+
+# ---- 2 週の提案 ----
+
+def kind(days, d: dt.date) -> str:
+    return board.kinds_of(days, d)[0]
+
+
+def facts(days, today: dt.date, rr: dict, *, backlog: dict = None, story_ratio: float = None,
+          leftover: int = None) -> dict:
+    """today の朝に見る数。数えられない数は None(条件は「わからない」になる)"""
+    n = rr["見る学習の日"]
+    target = rr["Anki の目安の分"]
+    s = study_days(days, today, n)
+    heads = rr["溜まりを見る行"]
+    f = {"今日の種類": kind(days, today), "昨日の種類": kind(days, today - dt.timedelta(days=1)),
+         "学習の日の数": len(s), "やり残し": leftover, "物語の難しさの割合": story_ratio}
+    avg = {h: (sum(row_val(days, d, h, "枚") for d in s) / len(s)) if s else 0 for h in heads}
+    if backlog is None:
+        f["溜まりの日数の最大"] = f["溜まりの合計"] = f["溜まりの一番の行"] = None
+    else:
+        per = {h: (backlog.get(h, 0) / avg[h] if avg[h] else (math.inf if backlog.get(h, 0) else 0)) for h in heads}
+        top = max(heads, key=lambda h: per[h])
+        f["溜まりの日数の最大"], f["溜まりの一番の行"] = per[top], top
+        f["溜まりの合計"] = sum(backlog.get(h, 0) for h in heads)
+    f["直前の学習の日の分"] = days.get(s[0])["分"] if s else None
+    run = 0
+    for d in planned_days(days, today, 60):
+        if studied(days, d):
+            break
+        run += 1
+    f["続いた自動の休み"] = run
+    goal = {d: target.get(kind(days, d)) for d in s}
+    f["目安を 5 分より多く超えた日"] = sum(1 for d in s if goal[d] is not None and days.get(d)["分"] > goal[d] + 5)
+    f["目安より 10 分以上短い日"] = sum(1 for d in s if goal[d] is not None and days.get(d)["分"] <= goal[d] - 10)
+    load = {h: sum(row_val(days, d, h, "分") for d in s) for h in heads}
+    f["一番重い行"] = max(heads, key=lambda h: load[h]) if s else None
+    plain = [days.get(d)["枚"] for d in s if kind(days, d) == "ふつうの日"]
+    if not plain:
+        f["休み明けが 1.5 倍を超えた続き"] = None
+    else:
+        base = sum(plain) / len(plain)
+        run = 0
+        for d in study_days(days, today, 60):
+            if kind(days, d) != "片付けの日":
+                continue
+            if days.get(d)["枚"] > 1.5 * base:
+                run += 1
+            else:
+                break
+        f["休み明けが 1.5 倍を超えた続き"] = run
+    f["01 の分の中央"] = (statistics.median(row_val(days, d, "01", "分") for d in s)
+                       if s and any(row_val(days, d, "01", "枚") for d in s) else None)
+    p = planned_days(days, today, n)
+    f["予定の 10 日でやった日"] = sum(1 for d in p if studied(days, d))
+    weeks = []
+    for k in (1, 2):
+        blk = [today - dt.timedelta(days=i) for i in range(7 * (k - 1) + 1, 7 * k + 1)]
+        blk = [d for d in blk if d >= first_day(days) and planned(days, d) and studied(days, d)]
+        weeks.append(sum(row_val(days, d, "04", "分") for d in blk) / len(blk) if blk else None)
+    f["04 の 1 日の分の少ない方の週"] = None if None in weeks else min(weeks)
+    return f
+
+
+def check(cond: list, f: dict):
+    """True(当たる)/ False(外れ)/ None(数えられない = わからない)"""
+    name, op, want = cond
+    v = f.get(name)
+    if v is None:
+        return None
+    if op == "<":
+        return v < want
+    if op == "<=":
+        return v <= want
+    if op == ">":
+        return v > want
+    if op == ">=":
+        return v >= want
+    if op == "==":
+        return v == want
+    if op == "in":
+        return v in want
+    if op == "notin":
+        return v not in want
+    if op == "between":
+        return want[0] <= v <= want[1]
+    raise ValueError(f"知らない比べ方: {op}")
+
+
+def judge(rule: dict, f: dict):
+    if "すべて" in rule:
+        rs = [check(c, f) for c in rule["すべて"]]
+        return False if False in rs else (None if None in rs else True)
+    rs = [check(c, f) for c in rule["どれか"]]
+    return True if True in rs else (None if None in rs else False)
+
+
+def evaluate(rr: dict, f: dict) -> list:
+    return [(rule, judge(rule, f)) for rule in rr["決まり"]]
+
+
+def pick(rr: dict, f: dict):
+    """上から見て最初に当たった 1 行(無ければ None)"""
+    return next((rule for rule, hit in evaluate(rr, f) if hit), None)
+
+
+def proposal_text(rr: dict, f: dict) -> str:
+    rule = pick(rr, f)
+    if rule is None:
+        return "2 週の提案:今は変えません(どの決まりにも当たりませんでした)"
+    fill = {k: (v if v is not None else "?") for k, v in f.items()}
+    what = rule["する事"].format(**fill)
+    return f"2 週の提案:{what}(量の決め方の {rule['行']} 行目:{rule['見る数']}・{rule['誰が']})"
+
+
+def proposal_dates(rr: dict, after: dt.date) -> dt.date:
+    """after 以後の最初の、提案の予定の日(片付けの日・休みの日を避ける前)"""
+    first = dt.date.fromisoformat(rr["提案の最初の日"])
+    step = rr["提案の間隔の日"]
+    if after <= first:
+        return first
+    k = -(-(after - first).days // step)
+    return first + dt.timedelta(days=step * k)
+
+
+def is_proposal_morning(days, today: dt.date, rr: dict) -> bool:
+    """今日が提案の朝か:今の回の予定の日から、表の「提案を出す日の種類」(ふつうの日・休みの前の日)に当たる
+    最初の日が今日。片付けの日・休みの日・短い日など表に無い種類は避ける(新しい種類が増えても出さない側)"""
+    first = dt.date.fromisoformat(rr["提案の最初の日"])
+    if today < first:
+        return False
+    step = rr["提案の間隔の日"]
+    s = first + dt.timedelta(days=step * ((today - first).days // step))
+    d = s
+    while d <= today:
+        if kind(days, d) in rr["提案を出す日の種類"]:
+            return d == today
+        d += dt.timedelta(days=1)
+    return False
+
+
+# ---- 写し(コレクション)から読む物 ----
+
+def deck_rows(col) -> dict:
+    return {d.id: count_days.row_of(d.name) for d in col.decks.all_names_and_ids()}
+
+
+def learned_count(col, start: dt.date, last: dt.date, rollover: int, rr: dict) -> int:
+    """start〜last に、間隔が 21 日未満 → 21 日以上になった 03・04 のカードの枚数(触らない・数えるだけ)。
+    答えた記録だけでなく、予定の作り直しの記録(ease 0)で 21 日を越えた物も数える(写しで、作り直しで 21 日に
+    なった後に答えたカードが答えの記録だけだと漏れた = 12/5〜12/7 で 3 枚)"""
+    rows = deck_rows(col)
+    lo = board.day_end_ms(start - dt.timedelta(days=1), rollover)
+    hi = board.day_end_ms(last, rollover)
+    line = rr["覚えた間隔の日"]
+    hits = col.db.all("select distinct r.cid, c.did, c.odid from revlog r join cards c on c.id = r.cid "
+                      "where r.id >= ? and r.id < ? and r.ivl >= ? and r.lastIvl < ?", lo, hi, line, line)
+    return sum(1 for _cid, did, odid in hits if rows.get(odid or did) in rr["覚えたを数える行"])
+
+
+def write3_days(col, days, ds: list) -> set:
+    return {d for d in ds if board.write3_mark(col, d, days.rollover) == "○"}
+
+
+def pick_info(col, state_path: str, start: dt.date, last: dt.date, rollover: int):
+    """週の終わりに出ていた今日の 1 本の段と、この週に 05 の「今日の 1 本」で押したボタン"""
+    import today_pick
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return None
+    lo = board.day_end_ms(start - dt.timedelta(days=1), rollover)
+    hi = board.day_end_ms(last, rollover)
+    shown = [x for x in state.get("history", []) + [state.get("current") or {}] if x.get("at") and x["at"] < hi]
+    if not shown:
+        tier = "まだ出していない"
+    else:
+        t = shown[-1]["tier"]
+        names = {x["tier"]: x["name"] for x in today_pick.load_tiers()["tiers"]}
+        tier = f"段 {t}({names.get(t, '?')})"
+    pressed = {}
+    try:
+        _nid, cid = today_pick.note_and_card(col)
+    except common.CoachStop:
+        cid = None
+    if cid:
+        for (ease,) in col.db.all("select ease from revlog where cid = ? and id >= ? and id < ? and ease between 1 and 4 "
+                                  "order by id", cid, lo, hi):
+            w = {1: "もう一度", 2: "難しい", 3: "正解", 4: "簡単"}[ease]
+            pressed[w] = pressed.get(w, 0) + 1
+    return {"段": tier, "押した": pressed}
+
+
+def backlog_now(col, rr: dict) -> dict:
+    """行ごとの、期日を過ぎた復習の枚数(Anki の今の数)"""
+    t = col.sched.today
+    out = {}
+    for h in rr["溜まりを見る行"]:
+        ids = board.row_dids(col, h)
+        if not ids:
+            out[h] = 0
+            continue
+        q = ",".join(str(i) for i in ids)
+        # 絞り込みのデッキに入っているカードは、元の期日(odue)で見る
+        out[h] = col.db.scalar(f"select count() from cards where queue = 2 and ((did in ({q}) and odid = 0 and due < ?) "
+                               f"or (odid in ({q}) and odue < ?))", t, t)
+    return out
+
+
+def story_ratio(col, days, s: list):
+    """学習の日 s の 01 の答えのうち、難しい・もう一度の割合(%)。答えが無ければ None"""
+    if not s:
+        return None
+    rows = deck_rows(col)
+    want = set(s)
+    lo = board.day_end_ms(min(s) - dt.timedelta(days=1), days.rollover)
+    hi = board.day_end_ms(max(s), days.rollover)
+    n = hard = 0
+    for rid, ease, did, odid in col.db.all("select r.id, r.ease, c.did, c.odid from revlog r join cards c on c.id = r.cid "
+                                           "where r.id >= ? and r.id < ? and r.ease between 1 and 4", lo, hi):
+        day = (dt.datetime.fromtimestamp(rid / 1000) - dt.timedelta(hours=days.rollover)).date()
+        if day in want and rows.get(odid or did) == "01":
+            n += 1
+            hard += ease <= 2
+    return 100.0 * hard / n if n else None
+
+
+def weekly_report(col, report_day: dt.date, until: dt.date, rr: dict, plan_rules: dict, state_path: str):
+    """(報告の文, 数)。Anki には書かない"""
+    days = days_from_col(col, report_day - dt.timedelta(days=1), WEEK_SPAN, plan_rules)
+    start = report_day - dt.timedelta(days=WEEK_SPAN)
+    last = min(report_day - dt.timedelta(days=1), until)
+    main = [d for d in (start + dt.timedelta(days=i) for i in range(WEEK_SPAN)) if d <= last and planned(days, d)]
+    nums = week_numbers(days, report_day, until,
+                        write3=write3_days(col, days, main),
+                        learned=learned_count(col, start, last, days.rollover, rr) if last >= start else 0,
+                        pick=pick_info(col, state_path, start, last, days.rollover))
+    return week_text(nums, proposal_dates(rr, report_day)), nums
+
+
+def proposal_report(col, today: dt.date, rr: dict, plan_rules: dict) -> tuple:
+    """(提案の 1 行, 今日が提案の朝か, 行ごとの答え, 数)"""
+    days = days_from_col(col, today - dt.timedelta(days=1), PROPOSAL_SPAN, plan_rules)
+    s = study_days(days, today, rr["見る学習の日"])
+    f = facts(days, today, rr, backlog=backlog_now(col, rr), story_ratio=story_ratio(col, days, s), leftover=None)
+    return proposal_text(rr, f), is_proposal_morning(days, today, rr), evaluate(rr, f), f
+
+
+def write_text(path: str, text: str) -> None:
+    data = (text + "\n").encode("utf-8")
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+
+
+def main() -> None:
+    if sys.stdout is not None:  # タスク スケジューラの pythonw では画面が無い(記録は coach.log へ)
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--col", help="写しのコレクション(今の回はこれだけ)")
+    ap.add_argument("--week-of", help="この日を含む週の報告(YYYY-MM-DD。既定は写しの今日)")
+    ap.add_argument("--propose-on", help="この朝の 2 週の提案を出す(YYYY-MM-DD)")
+    ap.add_argument("--state", default=os.path.join(common.DATA_DIR, "today_pick.json"), help="今日の 1 本の記録(読むだけ)")
+    ap.add_argument("--out-dir", default=common.DATA_DIR)
+    args = ap.parse_args()
+    if not args.col:
+        common.fail("今の回は写し(--col)だけです。本物につなぐのは DESIGN の S5 のつなぐ案の後")
+    from anki.collection import Collection
+    col = Collection(args.col)
+    try:
+        rr, plan_rules = load_rules(), board.load_rules()
+        today = board.anki_today(col)
+        if args.propose_on:
+            day = dt.date.fromisoformat(args.propose_on)
+            if day > today:
+                raise common.CoachStop(f"{day} はまだ来ていない朝です(写しの今日は {today})")
+            line, due, rows, f = proposal_report(col, day, rr, plan_rules)
+            print(f"{md(day)}の朝 ・ 提案の朝か: {'はい' if due else 'いいえ'} ・ 学習の日 {f['学習の日の数']} 日を見た"
+                  "(溜まりは写しの今の数)")
+            for rule, hit in rows:
+                mark = {True: "当たり", False: "外れ", None: "わからない"}[hit]
+                print(f"  {rule['行']:>4} {mark}  {rule['見る数']}")
+            print(line)
+            return
+        week_of = dt.date.fromisoformat(args.week_of) if args.week_of else today
+        rday = report_day_of(week_of)
+        text, _nums = weekly_report(col, rday, today - dt.timedelta(days=1), rr, plan_rules, args.state)
+        print(text)
+        os.makedirs(args.out_dir, exist_ok=True)
+        path = os.path.join(args.out_dir, f"report_{rday.isoformat()}.txt")
+        write_text(path, text)
+        print(f"(書きました: {path})")
+    except common.CoachStop as e:
+        common.fail(str(e))
+    finally:
+        col.close(downgrade=False)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 — pythonw では画面に出ないので、記録に残してから止まる
+        import traceback
+        common.log("週の報告が止まりました(思わぬ誤り):\n" + traceback.format_exc())
+        sys.exit(3)
