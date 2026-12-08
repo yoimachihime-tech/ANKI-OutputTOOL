@@ -24,8 +24,7 @@ STORY_MODEL_ID = 1796700000001
 RETELL_MODEL_ID = 1796700000002
 STORY_DECK = ("01 朝・物語(聞く・読む)", 1796700000101)
 RETELL_DECK = ("02 昼・声に出す", 1796700000102)
-LISTEN_WORDS = (80, 120)
-READ_WORDS = (150, 250)
+RULES_PATH = os.path.join(HERE, "story_rules.json")  # 語数の範囲は段の表(S6。2026-12-08 夜に表へ移した)
 GAP_SECONDS = 0.6
 CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "AnkiCoach", "tts_cache")
 
@@ -165,32 +164,57 @@ def words_in(text: str) -> int:
     return len(re.findall(r"[A-Za-z][A-Za-z'’\-]*", t))
 
 
-def check(data: dict) -> list:
+def load_rules(path: str = None) -> dict:
+    with open(path or RULES_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def word_ranges(data: dict, rules: dict = None) -> tuple:
+    """(聞くの範囲, 読むの範囲)。週の JSON に tier があればその段、無ければ表の今の段"""
+    rules = rules or load_rules()
+    tier = rules["段"][data.get("tier") or rules["今の段"]]
+    return tuple(tier["聞くの語数"]), tuple(tier["読むの語数"])
+
+
+def check(data: dict, rules: dict = None, quiet: bool = False) -> list:
+    rules = rules or load_rules()
+    listen_range, read_range = word_ranges(data, rules)
     problems = []
     for ep in data["episodes"]:
         n_listen = sum(words_in(line) for _, line in ep["listen"])
         n_read = words_in(ep["read"])
-        lo, hi = LISTEN_WORDS
+        lo, hi = listen_range
         if not lo <= n_listen <= hi:
             problems.append(f"第{ep['ep']}話 聞く {n_listen} 語(範囲 {lo}〜{hi})")
-        lo, hi = READ_WORDS
+        lo, hi = read_range
         if not lo <= n_read <= hi:
             problems.append(f"第{ep['ep']}話 読む {n_read} 語(範囲 {lo}〜{hi})")
         body = " ".join(line for _, line in ep["listen"]) + " " + ep["read"]
         for w, _ja, _ex in ep["target_words"]:
             if w.lower() not in body.lower():
                 problems.append(f"第{ep['ep']}話 狙いの語 {w} が本文に無い")
-        if len(ep["retell_keywords"]) != 5:
-            problems.append(f"第{ep['ep']}話 言い直すの語が 5 つでない")
-        print(f"第{ep['ep']}話 聞く {n_listen} 語 / 読む {n_read} 語 / 見本 {words_in(ep['retell_model'])} 語")
+        if len(ep["retell_keywords"]) != rules["言い直すの語の数"]:
+            problems.append(f"第{ep['ep']}話 言い直すの語が {rules['言い直すの語の数']} つでない")
+        if not quiet:
+            print(f"第{ep['ep']}話 聞く {n_listen} 語 / 読む {n_read} 語 / 見本 {words_in(ep['retell_model'])} 語")
     return problems
+
+
+def cache_path(text: str, voice: str, cfg: dict) -> str:
+    """取ってある音声の場所(作る前に、払う字数を数えるのにも使う)"""
+    key = hashlib.sha256(f"{voice}|{cfg.get('volume_gain_db', 0.0)}|{text}".encode("utf-8")).hexdigest()[:24]
+    return os.path.join(CACHE_DIR, key + ".wav")
+
+
+def audio_lines(data: dict) -> list:
+    """音声にする (文, 声) の並び(聞くと声に出すは同じ文なので、聞くの行だけ)"""
+    return [(line, data["voices"][who]) for ep in data["episodes"] for who, line in ep["listen"]]
 
 
 def tts_wav(text: str, voice: str, cfg: dict) -> bytes:
     import tts_core
 
-    key = hashlib.sha256(f"{voice}|{cfg.get('volume_gain_db', 0.0)}|{text}".encode("utf-8")).hexdigest()[:24]
-    path = os.path.join(CACHE_DIR, key + ".wav")
+    path = cache_path(text, voice, cfg)
     if os.path.exists(path):
         with open(path, "rb") as f:
             return f.read()
@@ -249,7 +273,10 @@ def title_html(data: dict, ep: dict) -> str:
             f'<div class="bar">{bar}<span>&nbsp;今週 {n} / {total} 話</span></div>')
 
 
-def build(data: dict, out_path: str) -> None:
+def build(data: dict, out_path: str, start_due: dict = None) -> None:
+    """start_due = {"story": 行 01 の始まりの位置, "voice": 行 02 の始まりの位置}(S6。入れる晩に
+    行ごとの新規の位置の最大 + 1 を渡す)。渡さなければ今までどおり 位置 = 話の番号。
+    同じ話の 聞く・読む は同じ位置"""
     import genanki
     import tts_core
 
@@ -272,7 +299,10 @@ def build(data: dict, out_path: str) -> None:
     os.makedirs(media_dir, exist_ok=True)
     media = []
     tag = f"mokan_{data['week'].replace('-', '').lower()}"
-    for ep in data["episodes"]:
+    def due_of(kind: str, i: int, n: int) -> int:
+        return (start_due or {}).get(kind, 0) + i if (start_due or {}).get(kind) else n
+
+    for i, ep in enumerate(data["episodes"]):
         n = ep["ep"]
         first = ep["listen"][0][0]
         listen_mp3 = to_mp3([tts_wav(line, voices[who], cfg) for who, line in ep["listen"]], cfg)
@@ -303,7 +333,7 @@ def build(data: dict, out_path: str) -> None:
                     + f'<span class="lsrc" data-src="{listen_name}" style="display:none"></span>', ep["listen_ja"],
                     audio_html, _highlight(ep["read"], targets), ep["read_ja"], words_html],
             guid=genanki.guid_for("mokan-story", data["series"], data["week"], n),
-            due=n, tags=["母艦::物語", tag]))
+            due=due_of("story", i, n), tags=["母艦::物語", tag]))
         shadow_ja = [ja[s["line"]] if s["line"] < len(ja) else "" for s in ep["shadow"]]
         notes_html = "".join(f"<div><b>{html.escape(p)}</b> {html.escape(m)}</div>" for p, m in ep["shadow_notes"])
         voice_deck.add_note(genanki.Note(
@@ -312,7 +342,7 @@ def build(data: dict, out_path: str) -> None:
                                                                     [s["hl"] for s in ep["shadow"]]),
                     f"[sound:{voice_name}]", notes_html],
             guid=genanki.guid_for("mokan-voice", data["series"], data["week"], n),
-            due=n, tags=["母艦::物語", tag]))
+            due=due_of("voice", i, n), tags=["母艦::物語", tag]))
         print(f"第{n}話: 音声 2 つ")
     pkg = genanki.Package([story_deck, voice_deck])
     pkg.media_files = media
@@ -335,10 +365,14 @@ def main() -> None:
         raise SystemExit(1)
     if args.check:
         return
+    build(data, apkg_path(data))
+
+
+def apkg_path(data: dict) -> str:
     import unicodedata
     ascii_name = unicodedata.normalize("NFKD", data["series"]).encode("ascii", "ignore").decode()
     name = re.sub(r"[^A-Za-z0-9]+", "_", ascii_name).strip("_")
-    build(data, os.path.join(REPO, "output", f"{name}_{data['week']}.apkg"))
+    return os.path.join(REPO, "output", f"{name}_{data['week']}.apkg")
 
 
 if __name__ == "__main__":

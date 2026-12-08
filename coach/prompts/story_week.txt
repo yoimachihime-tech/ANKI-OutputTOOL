@@ -1,0 +1,29 @@
+You write a short weekly English story series for one Japanese adult learner who studies with Anki flashcards every morning.
+
+Level: {{tier}}
+Shelf (genre): {{shelf}} — {{shelf_hint}}
+Series: {{series_line}}
+Characters: {{cast_line}}
+What happened before in this series:
+{{previous}}
+
+Write episodes {{ep_numbers}} of this week ({{n_total}} episodes in the week). Number episodes within this week only: "ep" is {{ep_numbers}} (not a number counted from earlier weeks). Each episode continues the story in order.
+
+For EACH episode:
+- title: "{{series_name_rule}} 第<episode number>話 <short Japanese episode title>" (for example "Downstairs Café 第2話 雨の日の約束").
+- listen: a dialogue of 8 to 12 lines between the characters. Each line is {"who": <character name>, "line": <English>, "ja": <natural Japanese translation of that line, no speaker name>}. The whole dialogue must be {{listen_min}} to {{listen_max}} English words. Use only the character names listed above for "who" (use "narrator" only if a narrator is listed).
+- read: one English narrative paragraph that continues the same scene (third person, past tense), {{read_min}} to {{read_max}} words. read_ja: its natural Japanese translation.
+- target_words: {{tw_min}} to {{tw_max}} useful words or phrases used in this episode. Each is {"word": <exactly as it appears in the listen lines or read text>, "ja": <short Japanese meaning>, "example": <the short phrase from the story that contains it>}.
+- retell_keywords: exactly {{retell_n}} short English keywords (1 to 3 words each) from the episode, in story order.
+- retell_model: a 3 to 4 sentence English summary of the episode (40 to 70 words).
+- shadow: {{sh_min}} to {{sh_max}} listen lines good for shadowing practice. Each is {"line": <0-based index into listen>, "hl": <a short phrase copied exactly from that line>}.
+- shadow_notes: one note per shadow item, {"pattern": <the phrase or pattern>, "meaning": <Japanese explanation of the pattern, one or two sentences>}.
+
+Learner's own words to weave in (optional): {{weak_words}}
+Put at most {{weak_per_ep}} of these per episode, only where it sounds natural, and add it to that episode's target_words. Do not force them.
+
+Rules:
+- English fields contain no Japanese. Japanese fields are Japanese (not English only).
+- Do not reuse any sentence from earlier episodes of the series. Keep the characters, places and running details consistent.
+- Keep it warm and everyday. No violence, crime, romance, illness or politics.
+- Different episodes should use different situations and vocabulary.
