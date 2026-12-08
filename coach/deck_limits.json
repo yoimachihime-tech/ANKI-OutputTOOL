@@ -1,0 +1,11 @@
+{
+  "_説明": "プリセットごとの 1 日の上限(deck_limits.py が読む。設計は DESIGN.md の「1 日の新規の上限をプリセットの表で」)。1 行 = プリセット 1 つ。name の無い時は copy_from を写して作る。decks.row の行(と children が true なら子すべて)に付ける。付け替えるのは今のプリセットが replace(既定 [copy_from])の物だけ。set は点で区切った道で変える値。書いていない値は元のまま。",
+  "presets": [
+    {"name": "母艦 03 弱点", "set": {"new.perDay": 10}},
+    {"name": "母艦 02 声", "set": {"new.perDay": 2}},
+    {"name": "母艦 04 帳", "copy_from": "Default",
+     "decks": {"row": "04", "children": true}, "set": {"new.perDay": 10}},
+    {"name": "母艦 99 倉庫", "copy_from": "Default",
+     "decks": {"row": "99", "children": true}, "set": {"new.perDay": 0}}
+  ]
+}

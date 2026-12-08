@@ -31,6 +31,8 @@ SETS = {
         ("予定と判断の答えを読む", ["publish.py", "--pull"], 10),  # カレンダーの印を看板より先に
         # 1 回きり(済めば %LOCALAPPDATA%/AnkiCoach/move_shuujuku.done があり何もしない)。デッキの変更なので学ぶ前の朝に
         ("習熟用を 02 へ移す(1 回きり)", ["move_shuujuku.py", "--apply"], 10),
+        # 表 deck_limits.json との差だけを書く(デッキの設定の変更なので学ぶ前の朝に。S7 量の自動はこの表を書き換える)
+        ("1 日の新規の上限(表 deck_limits.json)", ["deck_limits.py", "--apply"], 10),
         ("00 の看板と予定カード", ["board.py", "--apply"], 20),
         ("予定と判断を書く", ["publish.py", "--push"], 10),
     ],
