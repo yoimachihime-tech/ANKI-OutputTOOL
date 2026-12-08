@@ -584,9 +584,12 @@ def main() -> None:
 
     # 0. 前の回に済みになったのに、シートへ印を書けなかった行へ、印だけ書く(見直し 22)
     if args.apply and sheet:
-        n = write_pending_marks(state, sheet, cfg, {row_key(r): r["status"] for r in rows})
-        if n:
-            common.log(f"前の回に書けなかった印を {n} 行に書きました")
+        try:
+            n = write_pending_marks(state, sheet, cfg, {row_key(r): r["status"] for r in rows})
+            if n:
+                common.log(f"前の回に書けなかった印を {n} 行に書きました")
+        except Exception as e:  # noqa: BLE001 — 印だけの書き直しが落ちても、今夜の取り込みは続ける(見直し 31)
+            common.log(f"前の回の印をシートへ書けませんでした(次の回にまた書きます): {e}")
 
     # 1. 作る行を選ぶ(済み・止めの行は飛ばす)
     todo, failed = [], {}
@@ -664,10 +667,14 @@ def main() -> None:
         common.log(f"  {r['kind']} 「{r['text'][:30]}」: 作りました")
 
     if args.apply and failed and sheet:
-        sheet.write_status(failed)
-        for k, text in failed.items():
-            if text.startswith("止め"):
-                state.setdefault(k, {})["stop_written"] = True
+        try:
+            sheet.write_status(failed)
+        except Exception as e:  # noqa: BLE001 — 止め・待ちの印が書けなくても、作れた行は取り込む(見直し 31)
+            common.log(f"止め・待ちの印をシートへ書けませんでした(止めの印は次の回に書きます): {e}")
+        else:
+            for k, text in failed.items():
+                if text.startswith("止め"):
+                    state.setdefault(k, {})["stop_written"] = True
         save_state(state)
     if not entries:
         return
