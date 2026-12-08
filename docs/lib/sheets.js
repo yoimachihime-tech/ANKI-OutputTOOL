@@ -51,9 +51,9 @@
 // 同期データの分割保存(2026-08-05)。1キーの値が1セルの上限(50,000文字)を
 // 超えても書けるよう、B列以降へチャンクに分けて並べる。定数と分割・連結の
 // 処理そのものは sync.js が持つ(このファイルは Sheets API との入出力だけを担う)。
-import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261208c';
+import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261208d';
 // 「予定と判断」の画面の受け渡し(_Coach)で、Web が書いてよいキー(2026-12-08)。
-import { COACH_WEB_KEYS } from './coach.js?v=20261208c';
+import { COACH_WEB_KEYS, mergeCoachRaws } from './coach.js?v=20261208d';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
@@ -1102,16 +1102,30 @@ export const COACH_SHEET_NAME = '_Coach';
 /** 1 セルに入れてよい文字数(_AppSync のチャンクと同じ余裕を持たせた値)。 */
 const COACH_CELL_LIMIT = 45000;
 
-/** A:B を読み、キー → {row(1 始まり), raw} にする(同じキーが 2 つあれば上の行)。 */
+/**
+ * A:B を読み、キー → {row(上の行。1 始まり), extraRows(同じキーの残りの行), raw} にする。
+ * 同じキーの行が 2 つ以上あれば、raw は中身を合わせた物(lib/coach.js の mergeCoachRaws。
+ * answers は id ごとに新しい方)。最初の答えを 2 台が同時に押すと行が 2 つできるため。
+ */
 async function readCoachRows(spreadsheetId, token) {
   const range = `${COACH_SHEET_NAME}!A:B`;
   const url = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeRange(range)}`;
   const data = await sheetsFetch(url, token);
-  const rows = new Map();
+  const found = new Map();
   (data.values || []).forEach((row, i) => {
     const key = String(row?.[0] ?? '').trim();
-    if (key && !rows.has(key)) rows.set(key, { row: i + 1, raw: String(row?.[1] ?? '') });
+    if (!key) return;
+    if (!found.has(key)) found.set(key, []);
+    found.get(key).push({ row: i + 1, raw: String(row?.[1] ?? '') });
   });
+  const rows = new Map();
+  for (const [key, list] of found) {
+    rows.set(key, {
+      row: list[0].row,
+      extraRows: list.slice(1).map((r) => r.row),
+      raw: mergeCoachRaws(key, list.map((r) => r.raw)),
+    });
+  }
   return rows;
 }
 
@@ -1176,6 +1190,15 @@ export async function updateCoachRow({ spreadsheetId, accessToken: token, key, u
       method: 'PUT',
       body: JSON.stringify({ values: [[key, next]] }),
     });
+    // 同じキーの後の行は、合わせた物を上の行へ書いた後で空にする
+    // (先に空にすると、途中で失敗した時にその行の答えが消えるため)。
+    for (const extra of current.extraRows || []) {
+      const extraRange = `${COACH_SHEET_NAME}!A${extra}:B${extra}`;
+      await sheetsFetch(`${base}${encodeRange(extraRange)}?valueInputOption=RAW`, token, {
+        method: 'PUT',
+        body: JSON.stringify({ values: [['', '']] }),
+      });
+    }
   } else {
     const range = `${COACH_SHEET_NAME}!A:B`;
     await sheetsFetch(`${base}${encodeRange(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, token, {

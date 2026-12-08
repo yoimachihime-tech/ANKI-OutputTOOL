@@ -1,19 +1,28 @@
 // tools/test_coach_ui.mjs
 // ---------------------------------------------------------------------------
 // 「予定と判断」の画面(2026-12-08追加)を jsdom 上で動かして確かめる。
-// 決めは coach/DESIGN.md の「Web ツールを「予定と判断」の画面に」。完了の条件の 1:
-//   - 開いた直後は予定の画面だけで、今のタブ 5 つが隠れている
-//   - 「ツール ↗」は target=_blank で ?tools=1 を指す
-//   - (?tools=1 で今のタブが出る = test_web_ui.mjs が ?tools=1 で開いて確かめる)
-//   - 偽のシートの decisions からボタンができ、押すと answers の行だけが書かれる
-//   - カレンダーで押すと calendar の行だけが書かれる
-// ほかに: PC の行(today など)へ書くリクエストが 0 件・別の端末が先に足した
-// answers / calendar が消えない・lines の <b> などが文字として出る・401 を 1 回
-// 受けても取り直して読める・PC がまだ書いていない時とログインしていない時の文。
+// 決めは coach/DESIGN.md の「Web ツールを「予定と判断」の画面に」と
+// 「予定と判断の画面:見直しと置いた記録」(残りの一覧の番号を節の見出しに書く)。
+//
+// 節(見出しの [番号] は下の section() が振る):
+//   開いた直後(ログインしていない)      … 予定の画面だけ・タブ 5 つは隠れる・「ツール ↗」
+//   設定の取り寄せ(一覧の 4・5 番)      … 失敗の後の「読み直す」で取り直す・同時に呼んでも
+//                                          同じ結果を待つ・ID が無い誤りでトークンを捨てない
+//   PC がまだ書いていない                 … 案内の文(一覧の 11 番 = 夜 23:00 も書く)
+//   PC が書いた中身を出す                 … 401 の取り直し・タグを文字のまま出す
+//   判断に答える / カレンダー             … Web の行だけを書く・別の端末の分を消さない
+//   PC の行へ書くリクエスト 0 件
+//   answers の行が 2 つある(一覧の 2 番) … 読む時に合わせ、書く時に 1 行へまとめる
+//   時計の遅い端末(一覧の 10 番)         … 「変える」は後から押した方が勝つ
+//   古い物を落とす(一覧の 9 番)          … answers 90 日・calendar 30 日
+//   PC が止まっているかも / ログアウト
+//   ログインから戻る(一覧の 6 番)        … ?tools=1 が残り、ツールの画面に戻る
+//   新しい端末を開いた時(一覧の 4 番)    … 2 か所の取り寄せが同じ結果を受け取る
 //
 // 【実物のシート・Google・Worker には触らない】fetch を偽物に差し替える。
 //
 //   cd tools && node test_coach_ui.mjs
+// ---------------------------------------------------------------------------
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -23,11 +32,18 @@ import { JSDOM } from 'jsdom';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DOCS = join(dirname(HERE), 'docs');
 
+// ---------------------------------------------------------------------------
+// 確かめの道具
+// ---------------------------------------------------------------------------
 let failures = 0;
 let passes = 0;
+let sectionNo = 0;
 const ok = (m) => { console.log(`  ✅ ${m}`); passes += 1; };
 const fail = (m) => { console.error(`  ❌ ${m}`); failures += 1; };
+/** cond が真なら OK。名前(m)は「何がどうなっているか」を 1 行で書く。 */
 const check = (cond, m, detail = '') => (cond ? ok(m) : fail(detail ? `${m}(${detail})` : m));
+/** 節の見出し(番号は順に振る)。 */
+const section = (title) => { sectionNo += 1; console.log(`\n[${sectionNo}] ${title}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(cond, ms = 3000) {
   const end = Date.now() + ms;
@@ -40,6 +56,7 @@ async function waitFor(cond, ms = 3000) {
 
 const WORKER = 'https://anki-tool-oauth.anki-tool-oauth-worker.workers.dev';
 const SHEET_ID = 'sheet-coach-test';
+const DAY_MS = 24 * 3600 * 1000;
 
 // --- 日付(画面と同じく、朝 4 時より前は前の日) ---
 function keyOf(d) {
@@ -51,9 +68,11 @@ const TODAY = dayPlus(0);
 const D2 = dayPlus(2);
 const D5 = dayPlus(5);
 const md = (key) => { const [, m, d] = key.split('-').map(Number); return `${m}/${d}`; };
+/** 今から hours 時間前の時刻(固定の日付にすると、日がたつと古い物として落ちるため)。 */
+const hoursAgo = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 
 // ---------------------------------------------------------------------------
-// 偽のスプレッドシート(_Coach と _AppSync)
+// 偽のスプレッドシート(_Coach と _AppSync)と偽の Worker
 // ---------------------------------------------------------------------------
 let coachExists = false;
 let coachRows = []; // [[キー, JSON の文字列], ...]
@@ -62,6 +81,11 @@ const allWrites = []; // 全体の記録(空にしない)
 let addSheetTitles = [];
 let failNextCoachRead401 = false;
 let refreshCalls = 0;
+// Worker の /appconfig
+let appConfigCalls = 0;
+let failNextAppConfig = false;
+let appConfigDelayMs = 0;
+let tokenCalls = 0;
 
 function freshPcRows({ publishedAt = new Date().toISOString() } = {}) {
   return [
@@ -87,15 +111,23 @@ function freshPcRows({ publishedAt = new Date().toISOString() } = {}) {
     ])],
     ['published_at', JSON.stringify(publishedAt)],
     // 別の端末が先に答えた分(d2)
-    ['answers', JSON.stringify([{ id: 'd2', choice: '下げる', note: '', at: '2026-12-08T10:00:00.000Z' }])],
+    ['answers', JSON.stringify([{ id: 'd2', choice: '下げる', note: '', at: hoursAgo(3) }])],
   ];
 }
 
 const PC_KEYS = ['today', 'decisions', 'roadmap', 'kinds', 'published_at'];
 
+/** そのキーの最初の行の B 列。 */
 function coachRaw(key) {
   const row = coachRows.find((r) => r[0] === key);
   return row ? row[1] : undefined;
+}
+/** そのキーの行の番号(1 始まり)をすべて。 */
+function rowsOf(key) {
+  return coachRows.map((r, i) => (r[0] === key ? i + 1 : 0)).filter(Boolean);
+}
+function setCoachRaw(key, value) {
+  coachRows[coachRows.findIndex((r) => r[0] === key)] = [key, value];
 }
 
 function handleSheets(url, init) {
@@ -149,30 +181,12 @@ function handleSheets(url, init) {
   throw new Error(`想定外の Sheets 呼び出し: ${method} ${decoded}`);
 }
 
-// ---------------------------------------------------------------------------
-// ページの用意
-// ---------------------------------------------------------------------------
-console.log('予定と判断の画面の試験(jsdom / シート・Worker は偽物)\n');
+const jsonRes = (data, status = 200) => {
+  const text = JSON.stringify(data);
+  return { ok: status < 400, status, text: async () => text, json: async () => data };
+};
 
-const html = readFileSync(join(DOCS, 'index.html'), 'utf8');
-const dom = new JSDOM(html, { url: 'http://localhost:8000/', runScripts: 'outside-only', pretendToBeVisual: true });
-const { window } = dom;
-globalThis.window = window;
-globalThis.document = window.document;
-globalThis.localStorage = window.localStorage;
-globalThis.sessionStorage = window.sessionStorage;
-globalThis.HTMLElement = window.HTMLElement;
-globalThis.confirm = () => true;
-globalThis.alert = () => {};
-window.confirm = globalThis.confirm;
-window.alert = globalThis.alert;
-Object.defineProperty(window, 'crypto', { value: globalThis.crypto, configurable: true });
-window.HTMLDialogElement = window.HTMLElement;
-const dlg = window.document.getElementById('preview-dialog');
-dlg.showModal = () => {};
-dlg.close = () => {};
-
-globalThis.fetch = async (url, init = {}) => {
+async function fakeFetch(url, init = {}) {
   const u = String(url);
   if (u.startsWith('./') || u.startsWith('http://localhost')) {
     const rel = u.replace('http://localhost:8000/', '').replace(/^\.\//, '').split('?')[0];
@@ -180,17 +194,24 @@ globalThis.fetch = async (url, init = {}) => {
     return { ok: true, status: 200, text: async () => body };
   }
   if (u.startsWith(WORKER)) {
-    let data;
     if (u.endsWith('/refresh')) {
       refreshCalls += 1;
-      data = { access_token: `ya29.coach-${refreshCalls}`, expires_in: 3600 };
-    } else if (u.endsWith('/appconfig')) {
-      data = { spreadsheet_id: SHEET_ID, sheet_name: null, gemini_api_key: null, tts_api_key: null };
-    } else {
-      throw new Error(`想定外の Worker 呼び出し: ${u}`);
+      return jsonRes({ access_token: `ya29.coach-${refreshCalls}`, expires_in: 3600 });
     }
-    const text = JSON.stringify(data);
-    return { ok: true, status: 200, text: async () => text, json: async () => data };
+    if (u.endsWith('/token')) {
+      tokenCalls += 1;
+      return jsonRes({ access_token: 'ya29.coach-return', expires_in: 3600, refresh_token: 'refresh-return' });
+    }
+    if (u.endsWith('/appconfig')) {
+      appConfigCalls += 1;
+      if (appConfigDelayMs) await sleep(appConfigDelayMs);
+      if (failNextAppConfig) {
+        failNextAppConfig = false;
+        return jsonRes({ error: 'internal', error_description: '偽の Worker の一時的な失敗' }, 500);
+      }
+      return jsonRes({ spreadsheet_id: SHEET_ID, sheet_name: null, gemini_api_key: null, tts_api_key: null });
+    }
+    throw new Error(`想定外の Worker 呼び出し: ${u}`);
   }
   if (u.includes('sheets.googleapis.com')) {
     const decoded = decodeURIComponent(u);
@@ -212,9 +233,38 @@ globalThis.fetch = async (url, init = {}) => {
     return { ok: true, status: 200, json: async () => ({ models: [] }) };
   }
   throw new Error(`想定外の fetch: ${u}`);
-};
-window.fetch = globalThis.fetch;
+}
 
+// ---------------------------------------------------------------------------
+// ページの用意(最後の節でもう 1 つ開くので、関数にしてある)
+// ---------------------------------------------------------------------------
+console.log('予定と判断の画面の試験(jsdom / シート・Worker は偽物)');
+
+const html = readFileSync(join(DOCS, 'index.html'), 'utf8');
+
+function openPage(url) {
+  const page = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = page.window;
+  globalThis.window = w;
+  globalThis.document = w.document;
+  globalThis.localStorage = w.localStorage;
+  globalThis.sessionStorage = w.sessionStorage;
+  globalThis.HTMLElement = w.HTMLElement;
+  globalThis.confirm = () => true;
+  globalThis.alert = () => {};
+  w.confirm = globalThis.confirm;
+  w.alert = globalThis.alert;
+  Object.defineProperty(w, 'crypto', { value: globalThis.crypto, configurable: true });
+  w.HTMLDialogElement = w.HTMLElement;
+  const dlg = w.document.getElementById('preview-dialog');
+  dlg.showModal = () => {};
+  dlg.close = () => {};
+  globalThis.fetch = fakeFetch;
+  w.fetch = fakeFetch;
+  return w;
+}
+
+let window = openPage('http://localhost:8000/');
 localStorage.clear();
 // 最後に開いたタブの記録が残っていても、予定の画面ではタブを出さない。
 localStorage.setItem('anki_tool_last_tab', 'daily');
@@ -224,11 +274,30 @@ const isShown = (el) => {
   for (let n = el; n && n.nodeType === 1; n = n.parentElement) if (n.hidden) return false;
   return true;
 };
+const decisionEl = (id) => window.document.querySelector(`.coach-decision[data-decision-id="${id}"]`);
+const pressChoice = (id, label) => [...decisionEl(id).querySelectorAll('button[data-coach-choice]')]
+  .find((b) => b.textContent === label).click();
+
+/** 「読み直す」を押し、判断の一覧が描き直されるまで待つ(前の描画のまま進まないよう、先に空にする)。 */
+async function reloadCoach() {
+  $('coach-decisions').replaceChildren();
+  $('coach-reload').click();
+  await waitFor(() => Boolean(decisionEl('d1')) && Boolean(decisionEl('d2')));
+}
+
+/** coach-status に出た文を全部ためる(途中で上書きされた誤りも拾うため)。 */
+const coachStatusTexts = [];
+function watchCoachStatus() {
+  new window.MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) coachStatusTexts.push(n.textContent);
+  }).observe($('coach-status'), { childList: true, subtree: true, characterData: true });
+}
 
 // ---------------------------------------------------------------------------
-console.log('[1] 開いた直後(ログインしていない)');
+section('開いた直後(ログインしていない)— 予定の画面だけが出る');
 await import(new URL('../docs/app.js', import.meta.url));
 await sleep(300);
+watchCoachStatus();
 
 check(isShown($('coach-view')), '予定の画面が出ている');
 check(!isShown($('tools-view')), 'ツールの部分(タブ 5 つの入れ物)が隠れている');
@@ -247,20 +316,48 @@ check(isShown($('coach-signin-card')) && $('coach-signin-card').textContent.incl
 check(Boolean($('coach-signin')) && isShown($('coach-signin')), 'ログインのボタンがある');
 check(!isShown($('coach-body')), 'ログインしていない時は中身を出さない');
 check(localStorage.getItem('anki_tool_last_tab') === 'daily', '予定の画面は最後に開いたタブの記録を変えない');
+check(appConfigCalls === 0, 'ログインしていない時は設定を取りに行かない', String(appConfigCalls));
 
 // ---------------------------------------------------------------------------
-console.log('\n[2] ログイン済み・PC がまだ書いていない(_Coach が無い)');
+section('設定の取り寄せ(一覧の 4・5 番)— 失敗の後も読み直しで取り直す・同時の呼び出しは同じ結果を待つ');
 localStorage.setItem('anki_tool_google_refresh_token', 'refresh-fake');
+// (a) 1 回目は Worker が失敗する → スプレッドシートIDがまだ無い
+failNextAppConfig = true;
+$('coach-reload').click();
+await waitFor(() => $('coach-status').textContent.includes('スプレッドシートID'));
+check($('coach-status').textContent.includes('スプレッドシートIDがまだありません'),
+  '設定の取り寄せに失敗すると「スプレッドシートIDがまだありません」と出る', $('coach-status').textContent);
+check(appConfigCalls === 1, '1 回目の読み直しで設定を 1 回取りに行った', String(appConfigCalls));
+const refreshAfterFail = refreshCalls;
+check(refreshAfterFail === 1, 'ログインのトークンは 1 回だけ取った', String(refreshAfterFail));
+
+// (b) 読み直しを 2 回続けて押す(Worker は遅い)→ 取り直して、2 つとも同じ結果を待つ
+appConfigDelayMs = 150;
+coachStatusTexts.length = 0;
+$('coach-reload').click();
 $('coach-reload').click();
 await waitFor(() => isShown($('coach-empty')));
-check(isShown($('coach-empty')) && $('coach-empty').textContent.includes('PC がまだ書いていません(毎朝 4:30 と 12:00)'),
-  'PC がまだ書いていない時は「PC がまだ書いていません(毎朝 4:30 と 12:00)」');
-check(!isShown($('coach-signin-card')), 'ログイン済みならログインの案内は消える');
-check(!coachExists && writes.length === 0, '読むだけではタブを作らない・何も書かない', JSON.stringify(writes));
-check(localStorage.getItem('anki_tool_sheets_spreadsheet_id') === SHEET_ID, 'スプレッドシートIDは Worker から受け取った');
+await sleep(100);
+appConfigDelayMs = 0;
+check(appConfigCalls === 2, '失敗の後の「読み直す」で設定を取り直した・2 回押しても取りに行くのは 1 回', `計 ${appConfigCalls} 回`);
+check(!coachStatusTexts.some((t) => t.includes('スプレッドシートID')),
+  '同時に押した後の方も、取り寄せの途中を待って「IDがまだありません」を出さない', JSON.stringify(coachStatusTexts));
+check(refreshCalls === refreshAfterFail, 'ID が無い誤りはログインの誤りとしない(トークンを捨てず、取り直していない)',
+  `取り直し ${refreshCalls - refreshAfterFail} 回`);
+check(localStorage.getItem('anki_tool_sheets_spreadsheet_id') === SHEET_ID, 'スプレッドシートIDを Worker から受け取った');
 
 // ---------------------------------------------------------------------------
-console.log('\n[3] PC が書いた中身を出す(401 を 1 回受けても取り直して読む)');
+section('ログイン済み・PC がまだ書いていない(_Coach が無い)— 案内の文(一覧の 11 番)');
+$('coach-reload').click();
+await waitFor(() => isShown($('coach-empty')));
+check(isShown($('coach-empty')) && $('coach-empty').textContent.includes('PC がまだ書いていません(毎朝 4:30・12:00 と夜 23:00)'),
+  '「PC がまだ書いていません(毎朝 4:30・12:00 と夜 23:00)」と出る', $('coach-empty').textContent.trim());
+check(!isShown($('coach-signin-card')), 'ログイン済みならログインの案内は消える');
+check(!coachExists && writes.length === 0, '読むだけではタブを作らない・何も書かない', JSON.stringify(writes));
+check(appConfigCalls === 2, '取り寄せに成功した後は、読み直しても設定を取りに行かない', String(appConfigCalls));
+
+// ---------------------------------------------------------------------------
+section('PC が書いた中身を出す — 401 を 1 回受けても取り直して読む・タグは文字のまま');
 coachExists = true;
 coachRows = freshPcRows();
 failNextCoachRead401 = true;
@@ -282,8 +379,8 @@ check(window.__xss === undefined, '差し込まれた onerror は動いていな
 
 const decisionEls = [...window.document.querySelectorAll('.coach-decision')];
 check(decisionEls.length === 2, '② 判断:2 件出る', String(decisionEls.length));
-const d1 = decisionEls.find((e) => e.dataset.decisionId === 'd1');
-const d2 = decisionEls.find((e) => e.dataset.decisionId === 'd2');
+const d1 = decisionEl('d1');
+const d2 = decisionEl('d2');
 const d1Buttons = [...(d1?.querySelectorAll('button[data-coach-choice]') || [])].map((b) => b.textContent);
 check(JSON.stringify(d1Buttons) === JSON.stringify(['はい', 'いいえ']), '② 判断:choices からボタンができる', JSON.stringify(d1Buttons));
 check(Boolean(d1?.querySelector('input[data-coach-note]')), '② 判断:allow_note なら一言の欄がある');
@@ -298,16 +395,16 @@ check($('coach-published').textContent.includes('PC が最後に書いた時刻'
   '⑤ 新しい published_at なら「止まっている」は出ない');
 
 // ---------------------------------------------------------------------------
-console.log('\n[4] 判断に答える(answers の行だけを書く・別の端末の答えを消さない)');
+section('判断に答える — answers の行だけを書き、別の端末の答えを消さない');
 // 画面を読んだ後に、別の端末が d9 の答えを足した(画面の手元の中身には無い)。
 const others = JSON.parse(coachRaw('answers'));
-others.push({ id: 'd9', choice: '別端末', note: '', at: '2026-12-08T11:00:00.000Z' });
-coachRows[coachRows.findIndex((r) => r[0] === 'answers')] = ['answers', JSON.stringify(others)];
+others.push({ id: 'd9', choice: '別端末', note: '', at: hoursAgo(2) });
+setCoachRaw('answers', JSON.stringify(others));
 const pcBefore = JSON.stringify(coachRows.filter((r) => PC_KEYS.includes(r[0])));
 writes.length = 0;
 d1.querySelector('input[data-coach-note]').value = '朝は眠い';
-[...d1.querySelectorAll('button[data-coach-choice]')].find((b) => b.textContent === 'はい').click();
-await waitFor(() => window.document.querySelector('.coach-decision[data-decision-id="d1"]')?.textContent.includes('答え済み'));
+pressChoice('d1', 'はい');
+await waitFor(() => decisionEl('d1')?.textContent.includes('答え済み'));
 const answers = JSON.parse(coachRaw('answers'));
 const a1 = answers.find((a) => a.id === 'd1');
 check(a1 && a1.choice === 'はい' && a1.note === '朝は眠い' && !Number.isNaN(Date.parse(a1.at)),
@@ -316,28 +413,25 @@ check(answers.some((a) => a.id === 'd2' && a.choice === '下げる') && answers.
   '別の端末が先に足した答え(d2・d9)は消えない', JSON.stringify(answers.map((a) => a.id)));
 check(writes.length === 1 && writes[0].method === 'PUT' && writes[0].keys.join() === 'answers',
   '書いたのは answers の行の 1 回だけ', JSON.stringify(writes));
-const answersRow = coachRows.findIndex((r) => r[0] === 'answers') + 1;
+const answersRow = rowsOf('answers')[0];
 check(writes[0]?.range === `_Coach!A${answersRow}:B${answersRow}`, 'その行だけを update した(範囲は 1 行)', writes[0]?.range);
 check(JSON.stringify(coachRows.filter((r) => PC_KEYS.includes(r[0]))) === pcBefore, 'PC の行(today など)の中身は変わっていない');
-const d1After = window.document.querySelector('.coach-decision[data-decision-id="d1"]');
-check(d1After.textContent.includes('答え済み:はい'), '答えた後は「答え済み:はい」が出る');
+check(decisionEl('d1').textContent.includes('答え済み:はい'), '答えた後は「答え済み:はい」が出る');
 
 // 変える → 選び直す
 writes.length = 0;
-d1After.querySelector('button[data-coach-change]').click();
+decisionEl('d1').querySelector('button[data-coach-change]').click();
 await sleep(20);
-const d1Edit = window.document.querySelector('.coach-decision[data-decision-id="d1"]');
-check(Boolean(d1Edit.querySelector('button[data-coach-choice]')), '「変える」を押すと選択肢のボタンが戻る');
-await sleep(5); // 時刻を進める(後から押した方が残ることを確かめるため)
-[...d1Edit.querySelectorAll('button[data-coach-choice]')].find((b) => b.textContent === 'いいえ').click();
-await waitFor(() => window.document.querySelector('.coach-decision[data-decision-id="d1"]')?.textContent.includes('答え済み:いいえ'));
+check(Boolean(decisionEl('d1').querySelector('button[data-coach-choice]')), '「変える」を押すと選択肢のボタンが戻る');
+pressChoice('d1', 'いいえ');
+await waitFor(() => decisionEl('d1')?.textContent.includes('答え済み:いいえ'));
 const answers2 = JSON.parse(coachRaw('answers'));
 check(answers2.filter((a) => a.id === 'd1').length === 1 && answers2.find((a) => a.id === 'd1').choice === 'いいえ',
   '選び直すと同じ id は 1 つのまま、後から押した方が残る', JSON.stringify(answers2));
 check(writes.every((w) => w.keys.join() === 'answers'), '選び直しも answers の行だけ', JSON.stringify(writes));
 
 // ---------------------------------------------------------------------------
-console.log('\n[5] カレンダー(calendar の行だけを書く)');
+section('カレンダー — calendar の行だけを書き、別の端末が押した日を消さない');
 const kindButtons = [...$('coach-kinds').querySelectorAll('button[data-coach-kind]')].map((b) => b.textContent);
 check(kindButtons.length === 4 && kindButtons[0].includes('休み') && kindButtons[2].includes('目安のまま') && kindButtons[3] === '元に戻す',
   'kinds から種類のボタンができる(+「元に戻す」)', JSON.stringify(kindButtons));
@@ -345,67 +439,170 @@ const dayButtons = [...$('coach-calendar').querySelectorAll('button[data-coach-d
 check(dayButtons.some((b) => b.dataset.coachDate === dayPlus(20) && !b.disabled), '今日から 3 週(21 日目)まで押せる');
 check(dayButtons.find((b) => b.dataset.coachDate === dayPlus(21))?.disabled !== false, '22 日目からは押せない');
 
-// 種類を選ばずに日を押す → 何も書かない
+const dayBtn = (date) => $('coach-calendar').querySelector(`button[data-coach-date="${date}"]`);
+const kindBtn = (name) => $('coach-kinds').querySelector(`button[data-coach-kind="${name}"]`);
+
 writes.length = 0;
-$('coach-calendar').querySelector(`button[data-coach-date="${D2}"]`).click();
+dayBtn(D2).click();
 await sleep(50);
 check(writes.length === 0 && $('coach-calendar-status').textContent.includes('種類'), '種類を選ばずに日を押しても書かない');
 
-// 今日を押す → 書かない
-$('coach-kinds').querySelector('button[data-coach-kind="休み"]').click();
-$('coach-calendar').querySelector(`button[data-coach-date="${TODAY}"]`).click();
+kindBtn('休み').click();
+dayBtn(TODAY).click();
 await sleep(50);
-check(writes.length === 0 && $('coach-calendar-status').textContent.includes('今日は変えられません'), '今日は変えられない(書かない)');
+check(writes.length === 0 && $('coach-calendar-status').textContent.includes('今日は変えられません'), '今日を押しても書かない(今日は変えられない)');
 
 // 休みを押す(calendar の行がまだ無い → 末尾に足す)
 const pcBefore2 = JSON.stringify(coachRows.filter((r) => PC_KEYS.includes(r[0])));
-$('coach-calendar').querySelector(`button[data-coach-date="${D2}"]`).click();
+dayBtn(D2).click();
 await waitFor(() => $('coach-calendar-status').textContent.includes('にしました'));
 check($('coach-calendar-status').textContent.includes(`${md(D2)} を休みにしました。予定カードに効くのは次の朝から`),
   '押した直後に「○/○ を休みにしました。予定カードに効くのは次の朝から」', $('coach-calendar-status').textContent);
 check(JSON.parse(coachRaw('calendar') || '{}')[D2] === '休み', 'calendar に {日付: 休み} が書かれる', coachRaw('calendar'));
 check(writes.length === 1 && writes[0].method === 'POST' && writes[0].range.endsWith(':append') && writes[0].keys.join() === 'calendar',
   'calendar の行が無ければ末尾に足す(書いたのはその 1 行だけ)', JSON.stringify(writes));
-const markedBtn = $('coach-calendar').querySelector(`button[data-coach-date="${D2}"]`);
-check(markedBtn.classList.contains('marked') && markedBtn.textContent.includes('休'), '押した日に印が付く');
+check(dayBtn(D2).classList.contains('marked') && dayBtn(D2).textContent.includes('休'), '押した日に印が付く');
 
 // 別の端末が D5 を短い日にした後で、こちらが D2 を元に戻す → D5 は残る
 const cal = JSON.parse(coachRaw('calendar'));
 cal[D5] = '短い日';
-coachRows[coachRows.findIndex((r) => r[0] === 'calendar')] = ['calendar', JSON.stringify(cal)];
+setCoachRaw('calendar', JSON.stringify(cal));
 writes.length = 0;
-$('coach-kinds').querySelector('button[data-coach-kind="__undo__"]').click();
-$('coach-calendar').querySelector(`button[data-coach-date="${D2}"]`).click();
+kindBtn('__undo__').click();
+dayBtn(D2).click();
 await waitFor(() => $('coach-calendar-status').textContent.includes('元に戻しました'));
 const cal2 = JSON.parse(coachRaw('calendar'));
 check(!(D2 in cal2), '「元に戻す」でその日のキーが消える', JSON.stringify(cal2));
 check(cal2[D5] === '短い日', '別の端末が先に押した日は消えない', JSON.stringify(cal2));
-const calRow = coachRows.findIndex((r) => r[0] === 'calendar') + 1;
+const calRow = rowsOf('calendar')[0];
 check(writes.length === 1 && writes[0].method === 'PUT' && writes[0].range === `_Coach!A${calRow}:B${calRow}` && writes[0].keys.join() === 'calendar',
   '2 回目からは calendar の行だけを update', JSON.stringify(writes));
 check(JSON.stringify(coachRows.filter((r) => PC_KEYS.includes(r[0]))) === pcBefore2, 'PC の行の中身は変わっていない');
 
 // ---------------------------------------------------------------------------
-console.log('\n[6] PC の行へ書くリクエストが 0 件');
-// [4][5] で書いた分は writes を途中で空にしているので、全体はここで数え直す。
+section('PC の行へ書くリクエストが 0 件');
 const allKeys = coachRows.map((r) => r[0]);
 check(PC_KEYS.every((k) => allKeys.filter((x) => x === k).length === 1), 'PC の行は 1 つずつのまま(増えていない)', JSON.stringify(allKeys));
-// 書いた範囲の行の番号が PC の行に当たっていないか(全体の記録を別に取っている)
 check(allWrites.length >= 4, '書き込みは記録できている', String(allWrites.length));
 check(pcWriteCount() === 0, 'PC の行(today・decisions・roadmap・kinds・published_at)へ書いたリクエスト 0 件', String(pcWriteCount()));
 
 // ---------------------------------------------------------------------------
-console.log('\n[7] PC が止まっているかもしれない(published_at が 36 時間より前)');
+section('answers の行が 2 つある(一覧の 2 番)— 読む時は合わせ、書く時は上の行へまとめて下の行を空にする');
+// 2 台が同時に最初の答えを押すと、どちらも末尾に足して行が 2 つできる。
+coachRows = freshPcRows(); // 上の answers 行: d2 = 下げる(3 時間前)
+coachRows.push(['answers', JSON.stringify([
+  { id: 'd2', choice: 'そのまま', note: '', at: hoursAgo(1) }, // 同じ id の新しい答え
+  { id: 'd9', choice: '別端末', note: '', at: hoursAgo(2) },
+])]);
+const [dupTop, dupBottom] = rowsOf('answers');
+await reloadCoach();
+check(decisionEl('d2')?.textContent.includes('答え済み:そのまま'),
+  '同じ id が 2 つの行にあれば、時刻の新しい方(下の行の「そのまま」)を出す', decisionEl('d2')?.textContent);
+writes.length = 0;
+pressChoice('d1', 'はい');
+await waitFor(() => decisionEl('d1')?.textContent.includes('答え済み:はい'));
+const merged = JSON.parse(coachRows[dupTop - 1][1]);
+check(['d1', 'd2', 'd9'].every((id) => merged.some((a) => a.id === id)) && merged.find((a) => a.id === 'd2').choice === 'そのまま',
+  '上の行に 2 つの行を合わせた物と、いま押した答えが入る', JSON.stringify(merged));
+check(coachRows[dupBottom - 1].join('') === '', '下の answers の行は空になる', JSON.stringify(coachRows[dupBottom - 1]));
+check(rowsOf('answers').length === 1, 'answers の行は 1 つになる', JSON.stringify(rowsOf('answers')));
+check(writes.length === 2 && writes[0].range === `_Coach!A${dupTop}:B${dupTop}` && writes[1].range === `_Coach!A${dupBottom}:B${dupBottom}`,
+  '書くのは上の行(先)と下の行(後)の 2 回だけ', JSON.stringify(writes));
+check(pcWriteCount() === 0, '行をまとめても PC の行へは書かない', String(pcWriteCount()));
+
+// ---------------------------------------------------------------------------
+section('時計の遅い端末(一覧の 10 番)— 「変える」は時刻ではなく後から押した方が勝つ');
+coachRows = freshPcRows();
+// 別の端末(時計が進んでいる)が先に答えた = 時刻はこの端末の今より後
+setCoachRaw('answers', JSON.stringify([{ id: 'd1', choice: 'いいえ', note: '', at: '2099-01-01T00:00:00.000Z' }]));
+await reloadCoach();
+check(decisionEl('d1')?.textContent.includes('答え済み:いいえ'), '押し直す前は、シートの答え「いいえ」が出ている');
+decisionEl('d1').querySelector('button[data-coach-change]').click();
+await sleep(20);
+pressChoice('d1', 'はい');
+await waitFor(() => decisionEl('d1')?.textContent.includes('答え済み:はい'));
+const clockAnswers = JSON.parse(coachRaw('answers'));
+check(clockAnswers.filter((a) => a.id === 'd1').length === 1 && clockAnswers.find((a) => a.id === 'd1').choice === 'はい',
+  'シートの答えの時刻がこの端末より後でも、押し直した「はい」が書かれる', JSON.stringify(clockAnswers));
+check(decisionEl('d1').textContent.includes('答え済み:はい'), '画面も「答え済み:はい」になる');
+
+// ---------------------------------------------------------------------------
+section('古い物を落とす(一覧の 9 番)— 書く時に answers は 90 日・calendar は 30 日より古い物を落とす');
+coachRows = freshPcRows();
+setCoachRaw('answers', JSON.stringify([
+  { id: 'old', choice: 'x', note: '', at: new Date(Date.now() - 100 * DAY_MS).toISOString() },
+  { id: 'keep', choice: 'y', note: '', at: new Date(Date.now() - 80 * DAY_MS).toISOString() },
+  { id: 'noat', choice: 'z', note: '' },
+]));
+coachRows.push(['calendar', JSON.stringify({ [dayPlus(-40)]: '休み', [dayPlus(-30)]: '休み', [dayPlus(-20)]: '短い日' })]);
+await reloadCoach();
+pressChoice('d1', 'はい');
+await waitFor(() => decisionEl('d1')?.textContent.includes('答え済み:はい'));
+const prunedIds = JSON.parse(coachRaw('answers')).map((a) => a.id);
+check(!prunedIds.includes('old'), '答えてから 90 日より古い答え(100 日前)は書く時に落ちる', JSON.stringify(prunedIds));
+check(prunedIds.includes('keep') && prunedIds.includes('noat') && prunedIds.includes('d1'),
+  '90 日以内の答え・時刻の読めない答え・いま押した答えは残る', JSON.stringify(prunedIds));
+kindBtn('休み').click();
+dayBtn(D2).click();
+await waitFor(() => $('coach-calendar-status').textContent.includes('にしました'));
+const prunedCal = JSON.parse(coachRaw('calendar'));
+check(!(dayPlus(-40) in prunedCal), '今日から 30 日より前の日付(40 日前)は書く時に落ちる', JSON.stringify(prunedCal));
+check(prunedCal[dayPlus(-30)] === '休み' && prunedCal[dayPlus(-20)] === '短い日' && prunedCal[D2] === '休み',
+  'ちょうど 30 日前・20 日前・いま押した日は残る', JSON.stringify(prunedCal));
+
+// ---------------------------------------------------------------------------
+section('PC が止まっているかもしれない — published_at が 36 時間より前');
 coachRows = freshPcRows({ publishedAt: new Date(Date.now() - 40 * 3600 * 1000).toISOString() });
 $('coach-reload').click();
 await waitFor(() => $('coach-published').textContent.includes('止まっている'));
 check($('coach-published').textContent.includes('PC が止まっているかもしれません'), '古い published_at なら「PC が止まっているかもしれません」');
 
 // ---------------------------------------------------------------------------
-console.log('\n[8] ログアウトすると案内に戻る');
+section('ログアウト — 案内に戻る');
 $('header-signout').click();
 await sleep(30);
 check(isShown($('coach-signin-card')) && !isShown($('coach-body')), 'ログアウトで「ログインすると予定と判断が出ます」に戻る');
+
+// ---------------------------------------------------------------------------
+section('ログインから戻る(一覧の 6 番)— ツールの画面から入ったなら ?tools=1 が残る');
+// ツールの画面(?tools=1)でログインを押した後、Google の同意画面から ?code=… で戻った所。
+// 戻り先の URL は ?tools=1 を落とした形(redirectUri)なので、待避した印から付け直す。
+window = openPage('http://localhost:8000/?code=code-x&state=state-x&scope=openid');
+sessionStorage.setItem('anki_tool_oauth_pkce', JSON.stringify({
+  codeVerifier: 'verifier-x', state: 'state-x', redirectUri: 'http://localhost:8000/', workerUrl: WORKER,
+}));
+sessionStorage.setItem('anki_tool_auth_redirect_state', JSON.stringify({ tab: 'word', tools: true, dailyInput: '' }));
+await import(new URL('../docs/app.js?return-from-login', import.meta.url));
+await waitFor(() => tokenCalls > 0 && isShown($('tools-view')));
+await sleep(100);
+const search = new URLSearchParams(window.location.search);
+check(tokenCalls === 1, '戻った時に認可コードをトークンに替えた', String(tokenCalls));
+check(search.get('tools') === '1', 'URL に ?tools=1 が残る(付け直される)', window.location.search);
+check(!search.has('code') && !search.has('state'), 'URL から code・state は消える', window.location.search);
+check(isShown($('tools-view')) && !isShown($('coach-view')), 'ツールの画面に戻り、予定の画面は隠れる');
+check(window.document.querySelector('.tab-btn.active')?.dataset.tab === 'word', '開いていたタブ(単語)に戻る',
+  window.document.querySelector('.tab-btn.active')?.dataset.tab);
+
+// ---------------------------------------------------------------------------
+section('新しい端末を開いた時(一覧の 4 番)— 予定の画面と起動時の自動読み込みが同時に取り寄せても、両方が同じ結果を受け取る');
+// ログイン済み・スプレッドシートIDはまだ無い。開くと loadCoachView が先に取り寄せを始め、
+// autoPullOnStartup はその途中に来る。後の方も取り込んだ項目を受け取り「設定を自動で読み込みました」と出す。
+window = openPage('http://localhost:8000/');
+localStorage.setItem('anki_tool_google_refresh_token', 'refresh-fake');
+const headerSyncTexts = [];
+new window.MutationObserver((records) => {
+  for (const r of records) for (const n of r.addedNodes) headerSyncTexts.push(n.textContent);
+}).observe($('header-sync-status'), { childList: true, subtree: true, characterData: true });
+const appConfigBefore = appConfigCalls;
+appConfigDelayMs = 150;
+await import(new URL('../docs/app.js?new-device', import.meta.url));
+await waitFor(() => headerSyncTexts.some((t) => t.includes('設定を自動で読み込みました')) && isShown($('coach-body')), 3000);
+appConfigDelayMs = 0;
+check(appConfigCalls === appConfigBefore + 1, '2 か所から呼ばれても、設定を取りに行くのは 1 回', `${appConfigCalls - appConfigBefore} 回`);
+check(headerSyncTexts.some((t) => t.includes('設定を自動で読み込みました(スプレッドシートID)')),
+  '途中から待った自動読み込みも、取り込んだ項目を受け取って「設定を自動で読み込みました(スプレッドシートID)」と出す',
+  JSON.stringify(headerSyncTexts));
+check(isShown($('coach-body')), '予定の画面もスプレッドシートIDを受け取って中身を出す');
 
 // 全体の書き込みの記録(writes は途中で空にするので、別に貯めた allWrites で数える)
 function pcWriteCount() {

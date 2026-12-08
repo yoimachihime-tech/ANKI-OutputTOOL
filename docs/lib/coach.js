@@ -19,6 +19,14 @@ export const COACH_WEB_KEYS = ['answers', 'calendar'];
 /** published_at がこれより古いと「PC が止まっているかもしれません」を出す。 */
 export const STALE_HOURS = 36;
 
+/**
+ * Web が書く時に落とす古さ(2026-12-08 の見直しの 9 番。値はここだけに置く)。
+ * answers は答えた時刻(at)がこれより古い物、calendar は今日からこれより前の日付。
+ * 刈り込まないと 1 セル(45,000 文字)に向かって増え続け、いつか書けなくなる。
+ */
+export const ANSWER_KEEP_DAYS = 90;
+export const CALENDAR_KEEP_DAYS = 30;
+
 /** Anki の 1 日の切れ目(朝 4 時)。PC の朝の回(4:30)もこれに合わせている。 */
 const DAY_START_HOUR = 4;
 
@@ -96,6 +104,81 @@ export function applyAnswer(answers, answer) {
   }
   if (!placed) out.push(answer);
   return out;
+}
+
+/**
+ * いま押した答えを入れる(同じ id があれば、時刻に関係なく押した方で置き換える)。
+ *
+ * 書く直前にシートを読み直して、その上にこの 1 件を足すので、ここで入れる物が
+ * いつも「後から押した物」。時刻で比べると、時計の遅い端末で「変える」を押した時に
+ * 古い方とされて変わらない(2026-12-08 の見直しの 10 番)。
+ * ほかの id の答えには触らない(別の端末が先に書いた答えを消さないため)。
+ */
+export function setAnswer(answers, answer) {
+  const out = [];
+  let placed = false;
+  for (const a of answers || []) {
+    if (a && a.id === answer.id) {
+      if (!placed) out.push(answer);
+      placed = true;
+    } else {
+      out.push(a);
+    }
+  }
+  if (!placed) out.push(answer);
+  return out;
+}
+
+/** 答えた時刻が days 日より古い答えを落とす(時刻の読めない物は残す)。 */
+export function pruneAnswers(answers, now = new Date(), days = ANSWER_KEEP_DAYS) {
+  const limit = now.getTime() - days * 24 * 3600 * 1000;
+  return (answers || []).filter((a) => {
+    const t = Date.parse(a?.at || '');
+    return Number.isNaN(t) || t >= limit;
+  });
+}
+
+/** 今日から days 日より前の日付を落とす(todayKey は 'YYYY-MM-DD')。 */
+export function pruneCalendar(calendar, todayKey, days = CALENDAR_KEEP_DAYS) {
+  const t = parseKey(todayKey);
+  const cutoff = dateKey(new Date(t.getFullYear(), t.getMonth(), t.getDate() - days));
+  const out = {};
+  for (const [k, v] of Object.entries(calendar || {})) {
+    if (k >= cutoff) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * 同じキーの行が 2 つ以上ある時に、中身を 1 つに合わせる(2026-12-08 の見直しの 2 番。
+ * 最初の答えを 2 台が同時に押すと、どちらも「行が無い」と見て末尾に足すため)。
+ *   answers  : id ごとに時刻の新しい方(どちらも後から押した物とは言えないので時刻で)
+ *   calendar : 日付の和集合。同じ日が食い違えば上の行
+ *   ほかのキー: 上の行(PC の行は PC が 1 つにする)
+ * どれかの行が読めなければ、上の読めない行をそのまま返す(書く側が止まるように)。
+ * @param {string} key
+ * @param {string[]} raws 上の行から順の B 列
+ * @returns {string}
+ */
+export function mergeCoachRaws(key, raws) {
+  const list = (raws || []).map((r) => String(r ?? ''));
+  if (list.length <= 1 || !COACH_WEB_KEYS.includes(key)) return list[0] ?? '';
+  const filled = list.filter((r) => r !== '');
+  if (filled.length <= 1) return filled[0] ?? '';
+  const parsed = filled.map((r) => parseCoachValue(r));
+  if (key === 'answers') {
+    const bad = parsed.findIndex((v) => !Array.isArray(v));
+    if (bad >= 0) return filled[bad];
+    let merged = [];
+    parsed.forEach((v) => v.filter((a) => a && typeof a === 'object' && a.id)
+      .forEach((a) => { merged = applyAnswer(merged, a); }));
+    return JSON.stringify(merged);
+  }
+  const bad = parsed.findIndex((v) => !v || typeof v !== 'object' || Array.isArray(v));
+  if (bad >= 0) return filled[bad];
+  const merged = {};
+  for (let i = parsed.length - 1; i >= 0; i -= 1) Object.assign(merged, parsed[i]);
+  return JSON.stringify(merged);
 }
 
 /** その日の種類を変える。kindName が null なら、その日のキーを消す(元に戻す)。 */

@@ -2248,7 +2248,7 @@ console.log('\n[19] 一括出力: buildApkg({groups}) が複数種別を1つの.
     const modelNames = Object.values(JSON.parse(col.models)).map((m) => m.name).sort();
     const notes = db.prepare('SELECT mid FROM notes').all();
     const cards = db.prepare('SELECT COUNT(*) AS n FROM cards').get();
-    if (deckNames.includes('03 すきま・自分の弱点::単語') && deckNames.includes('03 すきま・自分の弱点::習熟用')) {
+    if (deckNames.includes('03 すきま・自分の弱点::単語') && deckNames.includes('02 昼・声に出す::習熟用')) {
       ok(`デッキが種別ごとに分かれて入っている: ${deckNames.join(' / ')}`);
     } else {
       fail(`デッキが想定外: ${deckNames.join(' / ')}`);

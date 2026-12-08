@@ -28,22 +28,22 @@ import {
 // 2026-10-05: lib/tts.js も Gemini TTS のために gemini.js を import するように
 // なった。**tts.js 側の `?v=` と必ず同じ値にすること**(URLが違うと同じ
 // モジュールが2つ読み込まれる)。
-} from './lib/gemini.js?v=20261208c';
+} from './lib/gemini.js?v=20261208d';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21: 一括出力タブのために buildApkg を複数種別対応にしたため、
 // 古い apkg.js が使われると groups 指定が無視されてしまう)。
 // apkg.js は app.js からしか import されていない。
-import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261208c';
+import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261208d';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-20: 習熟用のフィールド構成をv2へ変えた際、ここが無かったために
 // ブラウザが古い lib/shuujuku.js を読み続け、旧Num/Content形式のカードが
 // 出力され続けた)。shuujuku.js は app.js からしか import されていない。
 import {
   buildFieldsReadyItem, buildFieldsReadyItems, getNextNum, advanceNextNum,
-} from './lib/shuujuku.js?v=20261208c';
+} from './lib/shuujuku.js?v=20261208d';
 import {
   getNextDue, setNextDue, advanceNextDue, DUE_COUNTER_KEYS,
-} from './lib/dueCounter.js?v=20261208c';
+} from './lib/dueCounter.js?v=20261208d';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21に付けた。読み上げテキストの組み立てを変えたため、古い tts.js を
 //  掴んだままだと「Ex1.」等が読み上げに残り続ける。tts.js を import している
@@ -54,32 +54,33 @@ import {
   listCloudVoices, PREBUILT_VOICES, prebuiltVoiceLabel, chirp3VoiceName, languageCodeFromVoiceName,
   GEMINI_TTS_MODELS, DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, DEFAULT_CLOUD_VOICE,
   geminiTtsSupportsStyle, TTS_ENGINE_GEMINI, TTS_ENGINE_CLOUD, DEFAULT_TEST_TEXT,
-} from './lib/tts.js?v=20261208c';
+} from './lib/tts.js?v=20261208d';
 import {
   getAccessToken, clearAccessToken, signOut, isSignedIn,
   beginAuthCodeFlow, completeAuthCodeFlowIfReturning,
-  fetchPendingRows, appendCorrectionRows, markRowsAsExported, SheetsAuthError,
+  fetchPendingRows, appendCorrectionRows, markRowsAsExported, SheetsError, SheetsAuthError,
   readSyncState, writeSyncState, fetchAppConfig, readCoachState, updateCoachRow,
 // `?v=` は lib 側にも要る(2026-08-13)。index.html の `?v=` は app.js しか
 // 更新しないため、これが無いとブラウザが古い lib/sheets.js を使い続ける。
 // **他から import されていないモジュールにだけ付けること**——同じモジュールを
 // 別々のURLで読むと実体が2つでき、ここでは accessToken などの状態が二重になる。
-} from './lib/sheets.js?v=20261208c';
-import * as dailyconv from './lib/dailyconv.js?v=20261208c';
+} from './lib/sheets.js?v=20261208d';
+import * as dailyconv from './lib/dailyconv.js?v=20261208d';
 import {
   getAllUsage, getUsage, usageSummary, clearCounts, clearLearnedLimits,
-} from './lib/quota.js?v=20261208c';
+} from './lib/quota.js?v=20261208d';
 import {
   newSyncId, ensureItemIds, mergeStock, capacityPercent, parseIdArray,
   exceedsSyncLimit, SYNC_VALUE_LIMIT, CAPACITY_WARN_PERCENT, pruneTombstoneIds,
   isUnreadableJsonArray,
-} from './lib/sync.js?v=20261208c';
+} from './lib/sync.js?v=20261208d';
 // 「予定と判断」の画面(2026-12-08追加)。coach.js は lib/sheets.js からも
 // import されるので、**そちらの `?v=` と必ず同じ値にすること**。
 import {
-  parseCoachState, hasPcData, parseAnswers, parseCalendar, applyAnswer, applyCalendarChange,
+  parseCoachState, hasPcData, parseAnswers, parseCalendar, setAnswer, applyCalendarChange,
+  pruneAnswers, pruneCalendar,
   coachToday, calendarDays, shortDate, formatAt, isStale, kindLabel,
-} from './lib/coach.js?v=20261208c';
+} from './lib/coach.js?v=20261208d';
 
 /**
  * いまの画面が「ツール」(カードを作るタブ)か(2026-12-08追加)。
@@ -740,7 +741,8 @@ function bindEvents() {
 
   // 予定と判断の画面(2026-12-08追加)
   on('coach-signin', 'click', onHeaderSignIn);
-  on('coach-reload', 'click', () => loadCoachView());
+  // 「読み直す」は押して頼まれた操作なので、設定の取り寄せに前に失敗していても取り直す。
+  on('coach-reload', 'click', () => loadCoachView({ retry: true }));
 
   // 設定(全タブ共通)。2026-08-06に⋮メニューを廃止し、ヘッダーへ直接
   // 置き直した(メニューの開閉・外側クリックで閉じる処理はまるごと不要に
@@ -3285,21 +3287,23 @@ function applyRemoteAppConfig(config) {
 /**
  * いま /appconfig を取りに行っている途中の約束(2026-12-08追加)。予定の画面の
  * 読み込みと起動時の自動読み込みが同時に呼ぶので、2 回取りに行かないよう、
- * 後から来た方は先の結果を待つだけにする。
+ * 後から来た方は**同じ約束を待って同じ結果を受け取る**(以前は待った後に空を
+ * 返したので、後の方はスプレッドシートIDがまだ無いと誤った。見直しの 4 番)。
+ * 待った先が失敗していて、後の方が {auto:true} でない(押して頼まれた)時だけ、
+ * 改めて取りに行く。
  */
 let appConfigInFlight = null;
 
 async function ensureAppConfigLoaded(accessTokenValue, options = {}) {
   if (appConfigInFlight) {
-    await appConfigInFlight;
-    return [];
+    const result = await appConfigInFlight;
+    if (appConfigLoaded || options.auto) return result;
   }
-  appConfigInFlight = loadAppConfigOnce(accessTokenValue, options);
-  try {
-    return await appConfigInFlight;
-  } finally {
-    appConfigInFlight = null;
+  if (!appConfigInFlight) {
+    appConfigInFlight = loadAppConfigOnce(accessTokenValue, options)
+      .finally(() => { appConfigInFlight = null; });
   }
+  return appConfigInFlight;
 }
 
 async function loadAppConfigOnce(accessTokenValue, { auto = false } = {}) {
@@ -5516,15 +5520,17 @@ function renderCoachSignedOut() {
  * ページを開いただけでログインのポップアップ・ページ遷移を起こさないよう、
  * ログインしていない時は取りに行かない(autoPullOnStartup と同じ考え方)。
  */
-async function coachAccess() {
+async function coachAccess({ retry = false } = {}) {
   const cfg = sheetsConfig();
   if (missingAuthConfigMessage() || !isSignedIn({ workerUrl: cfg.workerUrl })) return null;
   const accessToken = await getAccessToken(cfg);
   // 新しい端末では、ここで初めてスプレッドシートIDが手に入る。
-  await ensureAppConfigLoaded(accessToken, { auto: true });
+  // 開いた時の読み込みは {auto:true}(失敗の後は取り直さない)、「読み直す」は取り直す。
+  await ensureAppConfigLoaded(accessToken, { auto: !retry });
   const { spreadsheetId } = sheetsConfig();
   if (!spreadsheetId) {
-    throw new SheetsAuthError('スプレッドシートIDがまだありません(⚙ 設定 → スプレッドシート)。');
+    // ログインの誤りではないので SheetsAuthError にしない(トークンを捨てないため。見直しの 5 番)。
+    throw new SheetsError('スプレッドシートIDがまだありません(⚙ 設定 → スプレッドシート)。「↻ 読み直す」で取り直せます。');
   }
   return { spreadsheetId, accessToken };
 }
@@ -5539,11 +5545,11 @@ function showCoachError(statusEl, prefix, e) {
 }
 
 /** _Coach を読んで、予定の画面を描き直す。 */
-async function loadCoachView() {
+async function loadCoachView({ retry = false } = {}) {
   const status = $('coach-status');
   let access;
   try {
-    access = await coachAccess();
+    access = await coachAccess({ retry });
   } catch (e) {
     hideLoading(status);
     showCoachError(status, '予定を読めませんでした', e);
@@ -5675,7 +5681,8 @@ async function onCoachAnswer(decision, choice, note, status) {
     const written = await updateCoachRow({
       ...access,
       key: 'answers',
-      update: (raw) => JSON.stringify(applyAnswer(parseAnswers(raw), answer)),
+      // いま押した物で置き換え(時刻で比べない = 時計の遅い端末でも変わる)、古い答えを落とす。
+      update: (raw) => JSON.stringify(pruneAnswers(setAnswer(parseAnswers(raw), answer))),
     });
     coachState.answers = parseAnswers(written);
     coachEditing.delete(decision.id);
@@ -5770,7 +5777,9 @@ async function onCoachDayClicked(day) {
     const written = await updateCoachRow({
       ...access,
       key: 'calendar',
-      update: (raw) => JSON.stringify(applyCalendarChange(parseCalendar(raw), day.date, kindName)),
+      update: (raw) => JSON.stringify(pruneCalendar(
+        applyCalendarChange(parseCalendar(raw), day.date, kindName), coachToday(),
+      )),
     });
     coachState.calendar = parseCalendar(written);
     hideLoading(status);
