@@ -16,7 +16,9 @@ if (-not (Test-Path $script)) { throw "nightly.py not found: $script" }
 $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$script`" morning" -WorkingDirectory (Split-Path $PSScriptRoot)
 $trigger = @((New-ScheduledTaskTrigger -Daily -At $Time), (New-ScheduledTaskTrigger -Daily -At $Again))
 # 2 hours: the lock wait in nightly.py is up to 60 min, then board.py up to 20 min (the limit must be longer than both)
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
+# -WakeToRun: wake the PC from sleep at 04:30, so the deck settings are written before the iPhone studies
+# (deck_limits.py and move_shuujuku.py do not write after the day's first answer; 2026-12-08 review 1).
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName "AnkiCoach Morning" -Action $action -Trigger $trigger -Settings $settings `
     -Description "Morning coach: 00 board name and plan card (coach/nightly.py morning). Log: %LOCALAPPDATA%\AnkiCoach\coach.log" -Force | Out-Null

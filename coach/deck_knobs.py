@@ -296,8 +296,10 @@ def settle(spec: dict, led: dict, decisions: list, answers: dict, today: dt.date
                 before = current(knob, led)
                 back = undo.get("前")
                 if isinstance(before, dict):
+                    # その記録で変わった種類だけを戻す(後の別の判断で変えた種類は残す。見直しの 3)
+                    moved = undo.get("後") if isinstance(undo.get("後"), dict) else {}
                     after = dict(before)
-                    after.update({k: v for k, v in (back or {}).items() if k in before})
+                    after.update({k: v for k, v in (back or {}).items() if k in before and moved.get(k, v) != v})
                 else:
                     after = back
                 after = current(knob, {"値": {knob["名前"]: after}})  # 段に無い値は段へ寄せる
@@ -345,7 +347,7 @@ def studied_today(col, today: dt.date, now: dt.datetime = None) -> int:
     end = min(end, now) if start <= now else end
     ms = lambda x: int(x.timestamp() * 1000)  # noqa: E731
     zero = [d.id for d in col.decks.all_names_and_ids() if d.name.split("::")[0].startswith("00 ")]
-    q = ",".join(str(i) for i in zero) or "0"
+    q = ",".join(str(i) for i in zero) or "-1"  # 00 の行が無い時:"0" だと odid = 0(ふつうのカード)まで外れて 0 件になる
     return col.db.scalar(f"select count() from revlog r join cards c on c.id = r.cid where r.id >= ? and r.id < ? "
                          f"and c.did not in ({q}) and c.odid not in ({q})", ms(start), ms(end))
 
@@ -361,6 +363,24 @@ def shared_decks(col, knob: dict) -> list:
 
 # ---- 予定カードの下の行 ----
 
+def mark_written(spec: dict, led: dict, start: int, kinds: list, skip: set = ()) -> None:
+    """今回の朝に足した記録(led["記録"][start:])に「書いた」を付ける。
+    True = 今日の値が変わったので今朝 Anki へ書いた / False = 帳面だけ(今日の日の種類の値は同じ・書かないつまみ)。
+    呼ぶのは書いて確かめて送れた後(または変える物が無い時)だけ = True は本当に書いた時だけ(見直しの 2)"""
+    for r in led["記録"][start:]:
+        knob = knob_by_name(spec, r.get("つまみ"))
+        if knob is None or knob["名前"] in skip:
+            r["書いた"] = False
+            continue
+        a, b = today_value(spec, knob, r.get("後"), kinds), today_value(spec, knob, r.get("前"), kinds)
+        r["書いた"] = a is not None and a != b
+
+
+def set_morning_notes(led: dict, today: dt.date, lines: list) -> None:
+    """予定カードに出す今朝の知らせ(学んだので書かなかった・プリセットが無くて飛ばした)。毎回入れ替える"""
+    led["朝の知らせ"] = {"日": today.isoformat(), "行": list(lines)}
+
+
 def board_lines(today: dt.date, data_dir: str = None) -> list:
     try:
         spec = load_spec()
@@ -369,13 +389,21 @@ def board_lines(today: dt.date, data_dir: str = None) -> list:
         return []
     days = int(spec.get("変えた知らせを出す日", 7))
     out = []
+    morning = led.get("朝の知らせ")
+    if isinstance(morning, dict) and morning.get("日") == today.isoformat():
+        out += [str(x) for x in morning.get("行") or []]
     for r in led["記録"]:
         try:
             d = dt.date.fromisoformat(r["日"])
         except (KeyError, ValueError):
             continue
         if 0 <= (today - d).days < days:
-            verb = "戻しました" if r.get("どうして") == "戻す" else "変えました"
-            tail = "" if verb == "戻しました" else "(戻すなら予定と判断の画面で)"
+            back = r.get("どうして") == "戻す"
+            if r.get("書いた") is False:  # 帳面だけ動いた(今日の値は同じ)= Anki へはその日の種類の朝に書く
+                verb = "帳面だけ戻しました" if back else "帳面だけ変えました"
+                tail = "(Anki へは、その日の種類の朝に書きます)"
+            else:
+                verb = "戻しました" if back else "変えました"
+                tail = "" if back else "(戻すなら予定と判断の画面で)"
             out.append(f"{verb}:{r['つまみ']} {change_text(r['前'], r['後'])}{tail}")
     return out

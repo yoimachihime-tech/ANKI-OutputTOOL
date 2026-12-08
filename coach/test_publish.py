@@ -124,6 +124,24 @@ def main() -> None:
         check("読んでいない答えは 1 件", publish.show_answers() == 1)
         check("2 回目は 0 件", publish.show_answers() == 0)
 
+        # 4b. つまみの答え・戻しますかの答えには「PC が処理する答え」の印(見直しの 4)。ふつうの答えには付けない
+        import contextlib
+        import io
+        publish.write_json(publish.DECISIONS_PATH, [
+            {"id": "p-knob", "question": "03 の新規を上げますか", "knob": {"つまみ": "03 の新規", "向き": 1}},
+            {"id": "q-plain", "question": "ふつうの問い"}])
+        publish.write_json(publish.ANSWERS_PATH, [
+            {"id": "p-knob", "choice": "はい", "read": False}, {"id": "undo-p-old", "choice": "戻す", "read": False},
+            {"id": "q-plain", "choice": "いいえ", "read": False}])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            publish.show_answers()
+        blocks = {b.split(":")[0]: b for b in ("\n" + buf.getvalue()).split("\n- ")[1:]}
+        mark = "PC が処理する答え(Claude は手で変えない)"
+        check("つまみの答えに PC が処理する印", mark in blocks.get("p-knob", ""))
+        check("戻しますかの答え(一覧から消えた後でも)に PC が処理する印", mark in blocks.get("undo-p-old", ""))
+        check("ふつうの答えには印を付けない", "q-plain" in blocks and mark not in blocks["q-plain"])
+
         # 5. board:カレンダーの重ね
         publish.write_json(publish.CALENDAR_PATH, {"2026-12-16": "休み", "2026-12-17": "短い日", "2026-12-15": "前倒し",
                                                    "2026-12-21": "知らない種類"})

@@ -9,6 +9,8 @@ python coach/test_move_shuujuku.py [--src <collection.anki2>]
 3. 行き先がもうある:カードを移して元を消す・フィルターのカードの家も行き先に・scm と col.usn は同じ・デッキは 1 つ減る
 4. 済みの印があれば、コレクションも同期キーも見ずに終わる(終了コード 0)
 5. 元が 2 つあれば止まる(終了コード 2・何も書かない)
+6. 今日もう学んでいたら(00 の外の答え)、--apply でも動かさない(終了コード 0・何も書かない・次の朝へ)
+1〜5 は写しの今日の答えに左右されないよう --ignore-studied で回す。
 """
 import argparse
 import os
@@ -16,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.stdout.reconfigure(encoding="utf-8")
 REAL = os.path.join(os.environ.get("LOCALAPPDATA") or "", "AnkiCoach", "collection.anki2")
@@ -73,6 +76,13 @@ def stats(path):
         col.close(downgrade=False)
 
 
+def add_answer_now(col, did):
+    """写しに「いま答えた」記録を 1 件足す(00 の外のデッキのカード)= 今日もう学んだ形"""
+    cid = col.db.scalar("select id from cards where did = ? limit 1", did)
+    col.db.execute("insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) "
+                   "values (?, ?, -1, 3, 1, 0, 2500, 5000, 1)", int(time.time() * 1000) - 60000, cid)
+
+
 def make_filtered(col, did, n=3):
     """元のデッキのカードを n 枚、フィルターデッキへ入れる。入れたカードの id を返す。"""
     cids = col.db.list("select id from cards where did = ? and queue >= 0 limit ?", did, n)
@@ -103,7 +113,7 @@ def main():
     ok("1 下見は終了コード 0", code == 0, out.strip().splitlines()[-1] if out.strip() else "")
     ok("1 下見は何も変えない", stats(p1) == before)
     print(out.strip())
-    code, out = run(p1, "--apply")
+    code, out = run(p1, "--apply", "--ignore-studied")
     ok("1 --apply は終了コード 0", code == 0, out.strip())
     after = stats(p1)
     ok("1 数・scm・col.usn は同じ", after == before, f"{before} → {after}")
@@ -130,7 +140,7 @@ def main():
     fid, fcids = make_filtered(col, s.id)
     col.close(downgrade=False)
     before = stats(p3)
-    code, out = run(p3, "--apply")
+    code, out = run(p3, "--apply", "--ignore-studied")
     ok("3 --apply は終了コード 0", code == 0, out.strip())
     after = stats(p3)
     ok("3 カード・ノート・記録・scm・col.usn は同じ・デッキは 1 減る",
@@ -152,9 +162,24 @@ def main():
     col.decks.id("A.旧デッキ::02.単語・MindTips::習熟用", create=True)
     col.close(downgrade=False)
     before = stats(p5)
-    code, out = run(p5, "--apply")
+    code, out = run(p5, "--apply", "--ignore-studied")
     ok("5 元が 2 つなら終了コード 2", code == 2, out.strip())
     ok("5 何も書かない", stats(p5) == before)
+
+    # --- 6 学んだ後は動かさない ---
+    p6 = copy(args.src, "studied")
+    col = Collection(p6)
+    s6 = src_deck(col)
+    add_answer_now(col, s6.id)
+    col.close(downgrade=False)
+    before = stats(p6)
+    code, out = run(p6, "--apply")
+    ok("6 学んだ後の --apply は終了コード 0・次の朝へ", code == 0 and "次の朝" in out, out.strip()[-200:])
+    col = Collection(p6)
+    ok("6 デッキは動かない(元の名前のまま)", col.decks.name(s6.id) == s6.name, col.decks.name(s6.id))
+    col.close(downgrade=False)
+    ok("6 数・scm・col.usn は同じ", stats(p6) == before)
+    ok("6 --ignore-studied は --col の時だけ", run(None, "--ignore-studied")[0] == 2)
 
     # --- 4 済みの印 ---
     os.makedirs(os.path.join(TMP, "AnkiCoach"), exist_ok=True)

@@ -239,9 +239,65 @@ def main():
     # 7. 学んだ後の朝は段を動かさない(写しの今日 = 答えのある日)
     dd = dict(d5, id="proposal-2026-12-01", knob=dict(d5["knob"], 日="2026-12-01"))
     d = folder("studied", [dd], [answer(dd["id"], "はい")])
+    mods7 = snap(p)[1]
     rc, out = run(p, d, D(2026, 12, 8))
     ok("7. 答えのある日は書かない(次の朝に回す)", rc == 0 and "03 の新規" not in led(d)["値"]
        and dd["id"] not in led(d)["判断"], out[-300:])
+    ok("7. 答えのある日はデッキとプリセットの mod が進まない", snap(p)[1] == mods7)
+    ok("7. 予定カードに「今日はもう学んだので…明日の朝に書きます」",
+       "今日はもう学んだので、量の設定は明日の朝に書きます" in deck_knobs.board_lines(D(2026, 12, 8), d))
+
+    # 10. 「戻す」はその記録で変わった種類だけを戻す(後の別の判断で変えた種類は残す。見直しの 3)
+    led0 = {"値": {}, "判断": {}, "記録": []}
+    d6a = proposal("6", D(2027, 1, 20))  # 休みの前の日だけ 5 → 4(3 回目 = 自動)
+    l1, _n, nd1 = deck_knobs.settle(SPEC, led0, [d6a], {}, D(2027, 1, 21), False)
+    d5a = proposal("5", D(2026, 12, 23))  # 全部の種類を 1 段上げる
+    l2, _n, _x = deck_knobs.settle(SPEC, l1, [d6a, d5a], {d5a["id"]: answer(d5a["id"], "はい")}, D(2027, 1, 22), False)
+    undo6 = next(x for x in nd1 if x["id"] == "undo-" + d6a["id"])
+    l3, _n, _x = deck_knobs.settle(SPEC, l2, [d6a, d5a, undo6], {d5a["id"]: answer(d5a["id"], "はい"),
+                                                                  undo6["id"]: answer(undo6["id"], "戻す")},
+                                   D(2027, 1, 23), False)
+    v2, v3 = l2["値"]["03 の新規"], l3["値"]["03 の新規"]
+    ok("10. 戻す前:ふつうの日 12・休みの前の日 5・短い日 6", (v2["ふつうの日"], v2["休みの前の日"], v2["短い日"]) == (12, 5, 6), str(v2))
+    ok("10. 6 行目の戻すは休みの前の日だけ(ふつうの日 12・短い日 6 は残す)",
+       (v3["ふつうの日"], v3["休みの前の日"], v3["短い日"]) == (12, 5, 6), str(v3))
+
+    # 12. 00 の行が無いコレクションでも、学んだ数を正しく数える(除く並びが空 = "0" だと odid = 0 のカードが全部外れる)
+    fake = os.path.join(TMP, "no00", "collection.anki2")
+    os.makedirs(os.path.dirname(fake))
+    col = Collection(fake)
+    try:
+        did = col.decks.id("01 試し", create=True)
+        note = col.new_note(col.models.current())
+        note.fields[0] = "試し"
+        col.add_note(note, did)
+        cid = col.db.scalar("select id from cards where nid = ?", note.id)
+        now_ms = int(dt.datetime.now().timestamp() * 1000) - 60000
+        for i in range(2):
+            col.db.execute("insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) "
+                           "values (?, ?, -1, 3, 1, 0, 2500, 5000, 1)", now_ms + i, cid)
+        ok("12. 00 の行が無い時も、今日の答え 2 件を 2 と数える",
+           deck_knobs.studied_today(col, board.anki_today(col)) == 2,
+           str(deck_knobs.studied_today(col, board.anki_today(col))))
+    finally:
+        col.close(downgrade=False)
+
+    # 11. 知らせの行:今朝 Anki へ書いた時と、帳面だけ動いた時を分ける(見直しの 2)
+    # 写しの先の日は片付けの日になるので、写しの過去のふつうの日(1. で見つけた朝)で回す
+    plain = found.get("ふつうの日")
+    ok("11. 写しにふつうの日の朝がある", plain is not None)
+    if plain:
+        back = (plain - dt.timedelta(days=2)).isoformat()
+        d6x = dict(d6a, id="proposal-x6", knob=dict(d6a["knob"], 日=back))
+        d5x = dict(d5a, id="proposal-x5", knob=dict(d5a["knob"], 日=back))
+        d = folder("written", [d6x, d5x], [answer(d5x["id"], "はい")])
+        rc, out = run(p, d, plain, "--ignore-studied")
+        lines = deck_knobs.board_lines(plain, d)
+        ok("11. 6 行目(休みの前の日だけ)は「帳面だけ変えました」", rc == 0 and any(
+            x.startswith("帳面だけ変えました:03 の新規 休みの前の日 5 → 4") for x in lines), str(lines) + out[-200:])
+        ok("11. 5 行目(今日のふつうの日も変わる)は「変えました」", any(
+            x.startswith("変えました:03 の新規 ふつうの日 10 → 12") for x in lines), str(lines))
+        ok("11. 今日のふつうの日の値 12 を Anki へ書いた", presets(p).get("母艦 03 弱点") == 12)
 
     # 8. 表が壊れていると止まる(終了コード 2・何も書かない)
     with open(TABLE, encoding="utf-8") as f:

@@ -226,8 +226,17 @@ def all_decisions() -> list:
     return out
 
 
+# つまみ(量の自動)の答えと「戻しますか」の答え = PC(deck_limits.py)が次の朝 4:30 に書く。Claude は手で変えない(S7・見直しの 4)
+PC_ANSWER_MARK = "[PC が処理する答え(Claude は手で変えない):次の朝 4:30 に deck_limits.py が書きます]"
+PC_ANSWER_PREFIX = "undo-"  # 戻しますか(deck_knobs.UNDO_PREFIX)。閉じて一覧から消えた後に答えが来ても印を付ける
+
+
+def is_pc_answer(decision: dict, answer_id) -> bool:
+    return bool(decision.get("knob") or decision.get("undo") or str(answer_id).startswith(PC_ANSWER_PREFIX))
+
+
 def show_answers() -> int:
-    """まだ読んでいない答えを出して、読んだ印を付ける"""
+    """まだ読んでいない答えを出して、読んだ印を付ける。PC が処理する答えには印を付けて出す"""
     answers = read_json(ANSWERS_PATH, [])
     qs = {d.get("id"): d for d in all_decisions()}
     unread = [a for a in answers if not a.get("read")]
@@ -237,9 +246,12 @@ def show_answers() -> int:
                  if os.path.exists(ANSWERS_PATH) else "まだ無い") + ")")
         return 0
     for a in unread:
-        q = qs.get(a["id"], {}).get("question", "(判断の一覧に無い id)")
+        d = qs.get(a["id"], {})
+        q = d.get("question", "(判断の一覧に無い id)")
         print(f"- {a['id']}: {q}\n  答え: {a.get('choice', '')}" + (f" / 一言: {a['note']}" if a.get("note") else "")
               + f"(押した時刻 {a.get('at', '')})")
+        if is_pc_answer(d, a["id"]):
+            print("  " + PC_ANSWER_MARK)
         a["read"] = True
     write_json(ANSWERS_PATH, answers)
     return len(unread)

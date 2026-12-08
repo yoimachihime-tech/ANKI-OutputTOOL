@@ -26,10 +26,12 @@ PARENT_DECKS = [
 REST_WEEKDAYS = (5, 6)  # 土・日
 MINIMUM = 0.0
 # 行ごとの専用プリセット: デッキ名 → (プリセット名, 新規の 1 日の上限)。Default を元に写して作る。
-# 01 は 1 話 = 聞く・読む の 2 枚を同じ朝に出すので 2、02 は 1 話 = 言い直す 1 枚なので 1。
+# 01・02 の新規の上限は None = ここでは書かない(持ち主は表 deck_limits.json のつまみ「01 の新規」「02 の新規」
+# = deck_limits.py が毎朝書く。2026-12-08 夜の見直しの 5 とユーザーの決め:ここに 2・1 を持つと、回し直した時に
+# 表の値を戻してしまう)。プリセットを作って付けるだけ。
 ROW_PRESETS = {
-    "01 朝・物語(聞く・読む)": ("母艦 01 物語", 2),
-    "02 昼・声に出す": ("母艦 02 声", 1),
+    "01 朝・物語(聞く・読む)": ("母艦 01 物語", None),
+    "02 昼・声に出す": ("母艦 02 声", None),
 }
 
 
@@ -74,7 +76,7 @@ def plan_presets(col) -> list:
     for deck_name, (preset, per_day) in ROW_PRESETS.items():
         did = col.decks.id_for_name(deck_name)
         conf = col.decks.config_dict_for_deck_id(did) if did else None
-        if conf and conf["name"] == preset and conf["new"]["perDay"] == per_day:
+        if conf and conf["name"] == preset and (per_day is None or conf["new"]["perDay"] == per_day):
             continue
         out.append((deck_name, preset, per_day))
     return out
@@ -87,7 +89,8 @@ def apply_presets(col, items) -> None:
         if conf is None:
             conf = col.decks.add_config_returning_id(preset, clone_from=col.decks.get_config(1))
             conf = col.decks.get_config(conf)
-        conf["new"]["perDay"] = per_day
+        if per_day is not None:  # None = 上限の持ち主は deck_limits の表(作った時は Default の値のまま、次の朝に表の値へ)
+            conf["new"]["perDay"] = per_day
         e = list(conf.get("easyDaysPercentages") or [1.0] * 7)
         if len(e) != 7:
             e = [1.0] * 7
@@ -164,7 +167,7 @@ def main() -> None:
         presets = plan_presets(col)
         show(new_decks, conf_changes, before)
         for deck_name, preset, per_day in presets:
-            common.log(f"プリセットを付ける: {deck_name} ← 「{preset}」(新規 1 日 {per_day} 枚・土日は最小)")
+            common.log(f"プリセットを付ける: {deck_name} ← 「{preset}」(新規 1 日 {'表 deck_limits.json の値' if per_day is None else str(per_day) + ' 枚'}・土日は最小)")
         if not args.apply:
             common.log("下見だけです(--apply で書きます)")
             return

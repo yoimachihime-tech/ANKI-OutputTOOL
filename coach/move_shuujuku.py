@@ -13,6 +13,8 @@
 
 既定は下見。--apply で、写しを取ってから書き、確かめ、同期する。確かめ・同期で止まったら写しへ戻す。
 --col <path> は試し用(同期しない・写しを取らない・済みの印を見ない/書かない)。
+iPhone がその日もう学んでいたら(00 の外の答えがある)、デッキを動かさず次の朝へ回す(済みの印も置かない)。
+--ignore-studied は試し用(--col の時だけ)。
 """
 import argparse
 import os
@@ -124,7 +126,10 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--col")
+    ap.add_argument("--ignore-studied", action="store_true", help="試し用:今日の答えがあっても動かす(--col の時だけ)")
     args = ap.parse_args(argv)
+    if args.ignore_studied and not args.col:
+        common.fail("--ignore-studied は写し(--col)の時だけ")
     if not args.col and os.path.exists(DONE_FLAG):
         common.log("習熟用の移し: 済み(何もしません)")
         return
@@ -150,6 +155,13 @@ def main(argv=None) -> None:
             return
         for line in describe(col, p):
             common.log(line)
+        if not args.ignore_studied:
+            import board
+            import deck_knobs
+            studied = deck_knobs.studied_today(col, board.anki_today(col))
+            if studied:  # 学んだ後はデッキを動かさない(iPhone がもう学んだ日に置き場を変えない)
+                common.log(f"習熟用の移し: 今日はもう学んだ(答え {studied} 件)ので、動かしません(次の朝に)")
+                return
         if not args.apply:
             common.log("下見だけです(--apply で書きます)")
             return
