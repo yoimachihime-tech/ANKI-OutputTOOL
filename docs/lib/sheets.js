@@ -51,7 +51,9 @@
 // 同期データの分割保存(2026-08-05)。1キーの値が1セルの上限(50,000文字)を
 // 超えても書けるよう、B列以降へチャンクに分けて並べる。定数と分割・連結の
 // 処理そのものは sync.js が持つ(このファイルは Sheets API との入出力だけを担う)。
-import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261208b';
+import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261208c';
+// 「予定と判断」の画面の受け渡し(_Coach)で、Web が書いてよいキー(2026-12-08)。
+import { COACH_WEB_KEYS } from './coach.js?v=20261208c';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
@@ -986,20 +988,33 @@ export const SYNC_ROW_KEYS = [
   'app_settings',
 ];
 
-/** `_AppSync` タブが無ければ、片桐の目に触れない隠しタブとして作成する。 */
-async function ensureSyncSheetExists(spreadsheetId, token) {
+/** スプレッドシートにあるタブの名前の一覧。 */
+async function listSheetTitles(spreadsheetId, token) {
   const metaUrl = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties.title`;
   const meta = await sheetsFetch(metaUrl, token);
-  const titles = (meta.sheets || []).map((s) => s.properties?.title);
-  if (titles.includes(SYNC_SHEET_NAME)) return;
+  return (meta.sheets || []).map((s) => s.properties?.title);
+}
+
+/**
+ * そのタブが無ければ、片桐の目に触れない隠しタブとして作成する
+ * (_AppSync と _Coach で共通。2026-12-08 に _AppSync 専用から切り出した)。
+ */
+async function ensureHiddenSheetExists(spreadsheetId, token, title) {
+  const titles = await listSheetTitles(spreadsheetId, token);
+  if (titles.includes(title)) return;
 
   const batchUrl = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`;
   await sheetsFetch(batchUrl, token, {
     method: 'POST',
     body: JSON.stringify({
-      requests: [{ addSheet: { properties: { title: SYNC_SHEET_NAME, hidden: true } } }],
+      requests: [{ addSheet: { properties: { title, hidden: true } } }],
     }),
   });
+}
+
+/** `_AppSync` タブが無ければ、片桐の目に触れない隠しタブとして作成する。 */
+async function ensureSyncSheetExists(spreadsheetId, token) {
+  await ensureHiddenSheetExists(spreadsheetId, token, SYNC_SHEET_NAME);
 }
 
 /**
@@ -1068,4 +1083,105 @@ export async function writeSyncState({ spreadsheetId, accessToken: token, state 
   const url = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeRange(range)}`
     + '?valueInputOption=RAW';
   await sheetsFetch(url, token, { method: 'PUT', body: JSON.stringify({ values }) });
+}
+
+// ---------------------------------------------------------------------------
+// 「予定と判断」の受け渡し(_Coach、2026-12-08追加)
+// ---------------------------------------------------------------------------
+//
+// PC(coach/publish.py。サービスアカウント)と Web がやり取りする隠しタブ。
+// A 列 = キー、B 列 = JSON(1 キー 1 セル。PC 側は A:B しか読まないので、
+// _AppSync のような B 列以降への分割はしない = 1 セルに入らなければ書かずに止める)。
+// 欄の持ち主は 1 つ(lib/coach.js の COACH_PC_KEYS / COACH_WEB_KEYS):
+// **Web は answers・calendar の行だけを書き、PC の行(today など)には決して書かない**。
+// 読む時は A 列のキーで引く(行の位置で読まない)。
+
+/** 受け渡し用の隠しタブのシート名。 */
+export const COACH_SHEET_NAME = '_Coach';
+
+/** 1 セルに入れてよい文字数(_AppSync のチャンクと同じ余裕を持たせた値)。 */
+const COACH_CELL_LIMIT = 45000;
+
+/** A:B を読み、キー → {row(1 始まり), raw} にする(同じキーが 2 つあれば上の行)。 */
+async function readCoachRows(spreadsheetId, token) {
+  const range = `${COACH_SHEET_NAME}!A:B`;
+  const url = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeRange(range)}`;
+  const data = await sheetsFetch(url, token);
+  const rows = new Map();
+  (data.values || []).forEach((row, i) => {
+    const key = String(row?.[0] ?? '').trim();
+    if (key && !rows.has(key)) rows.set(key, { row: i + 1, raw: String(row?.[1] ?? '') });
+  });
+  return rows;
+}
+
+/**
+ * _Coach の中身を読む。タブがまだ無い(PC が一度も書いていない)ときは作らずに
+ * 空を返す(読むだけの操作でシートを変えないため。作るのは Web が初めて書く時)。
+ * @returns {Promise<{exists: boolean, values: Record<string, string>}>}
+ *   values はキー → B 列の文字列(JSON)
+ */
+export async function readCoachState({ spreadsheetId, accessToken: token }) {
+  const titles = await listSheetTitles(spreadsheetId, token);
+  if (!titles.includes(COACH_SHEET_NAME)) return { exists: false, values: {} };
+  const rows = await readCoachRows(spreadsheetId, token);
+  const values = {};
+  for (const [key, { raw }] of rows) values[key] = raw;
+  return { exists: true, values };
+}
+
+/**
+ * Web の持ち物の行(answers / calendar)を 1 つだけ書く。
+ *
+ * **書く直前にその行を読み直し、update(今の中身) の結果を書く**。画面を開いた
+ * 時に読んだ古い中身から作ると、その間に別の端末が足した答え・日付を消して
+ * しまうため。その行が無ければ末尾に足す(values:append。PC の行には触らない)。
+ *
+ * @param {string} key 'answers' か 'calendar'(それ以外は例外)
+ * @param {(raw: string) => string} update 今の B 列の文字列 → 書く文字列
+ * @returns {Promise<string>} 書いた文字列
+ */
+/** answers は配列、calendar は(配列でない)オブジェクトとして読めるか。空は読める扱い。 */
+export function isReadableCoachValue(key, raw) {
+  if (!raw) return true;
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (key === 'answers') return Array.isArray(v);
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+export async function updateCoachRow({ spreadsheetId, accessToken: token, key, update }) {
+  if (!COACH_WEB_KEYS.includes(key)) {
+    throw new SheetsError(`${COACH_SHEET_NAME} の ${key} は PC の持ち物なので、Web からは書きません。`);
+  }
+  await ensureHiddenSheetExists(spreadsheetId, token, COACH_SHEET_NAME);
+  const rows = await readCoachRows(spreadsheetId, token);
+  const current = rows.get(key);
+  if (current && current.raw && !isReadableCoachValue(key, current.raw)) {
+    // 読めない行に新しい 1 件だけを書くと、それまでの答え・日付を全部消してしまう(_AppSync の isUnreadableJsonArray と同じ考え)
+    throw new SheetsError(`${COACH_SHEET_NAME} の ${key} の行が読めないので、書いていません(シートの ${key} の行を確かめてください)。`);
+  }
+  const next = update(current ? current.raw : '');
+  if (next.length > COACH_CELL_LIMIT) {
+    throw new SheetsError(`${COACH_SHEET_NAME} の ${key} が 1 セルに入りません(${next.length} 文字)。書いていません。`);
+  }
+  const base = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/`;
+  if (current) {
+    const range = `${COACH_SHEET_NAME}!A${current.row}:B${current.row}`;
+    await sheetsFetch(`${base}${encodeRange(range)}?valueInputOption=RAW`, token, {
+      method: 'PUT',
+      body: JSON.stringify({ values: [[key, next]] }),
+    });
+  } else {
+    const range = `${COACH_SHEET_NAME}!A:B`;
+    await sheetsFetch(`${base}${encodeRange(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, token, {
+      method: 'POST',
+      body: JSON.stringify({ values: [[key, next]] }),
+    });
+  }
+  return next;
 }

@@ -675,3 +675,33 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .preview-tabs[hidden] { display: none; }
 .preview-tabs button { padding: 4px 10px; font-size: .82rem; font-weight: 500; }
 .preview-tabs button.active { color: var(--accent-fg); background: var(--accent); border-color: var(--accent); }
+
+/* ------------------------------------------------------------------
+   予定と判断の画面(2026-12-08追加。index.html の #coach-view)
+   ------------------------------------------------------------------ */
+#coach-view[hidden], #tools-view[hidden], #coach-body[hidden],
+#coach-empty[hidden], #coach-signin-card[hidden] { display: none; }
+.coach-board { font-size: 1.15rem; font-weight: 700; margin: 0 0 4px; }
+.coach-title { font-weight: 600; margin: 0 0 8px; }
+.coach-lines { margin: 0 0 8px; padding-left: 1.2em; }
+.coach-lines li { margin: 2px 0; white-space: pre-wrap; }
+.coach-foot { color: var(--sub); font-size: .9rem; margin: 2px 0; white-space: pre-wrap; }
+.coach-decision { border-top: 1px solid var(--border); padding: 10px 0; }
+.coach-decision:first-child { border-top: none; padding-top: 0; }
+.coach-decision h3 { font-size: 1rem; margin: 0 0 4px; }
+.coach-detail { color: var(--sub); font-size: .9rem; margin: 0 0 8px; white-space: pre-wrap; }
+.coach-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.coach-note { width: 100%; margin: 4px 0; }
+.coach-answered { margin: 4px 0; }
+.coach-kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+.coach-kinds button.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.coach-calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.coach-calendar .coach-dow { text-align: center; color: var(--sub); font-size: .8rem; }
+.coach-calendar button { padding: 6px 2px; min-height: 48px; font-size: .85rem; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.coach-calendar button.today { outline: 2px solid var(--accent); }
+.coach-calendar button.marked { background: var(--warn-bg); font-weight: 700; }
+.coach-calendar .coach-mark { font-size: .8rem; }
+.coach-calendar .coach-out { visibility: hidden; }
+.coach-roadmap { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.coach-roadmap th, .coach-roadmap td { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; }
+.coach-stale { color: var(--danger); font-weight: 600; }

@@ -3,6 +3,8 @@
 > 共通の決まり(Z01_common-setting の AGENTS.md・RULES.md)に従う。原本は読むだけ。
 > このプロジェクトだけの決まり: 下の本文(特に「変更時の注意」・`docs/` を変えたら `cd tools && npm test`・
 > 実データの JSON は試験で一時ファイルへ差し替える・Anki コレクションの移行は下見 → `--apply`)。
+> 【会話の最初に】`C:\Python314\python.exe coach\publish.py --answers` で、ユーザーが Web ツールの「予定と判断」の画面で答えた判断を読む
+> (まだ読んでいない物だけ出る。判断の足し方・完了までの予定は %LOCALAPPDATA%\AnkiCoach の decisions.json・roadmap.json。決めは coach/DESIGN.md の「Web ツールを「予定と判断」の画面に」)。
 
 ## エフォートの対応表(決まりの元 = 共通の RULES.md の C21・写さない)
 

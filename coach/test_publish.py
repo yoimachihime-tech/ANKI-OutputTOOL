@@ -80,6 +80,7 @@ def main() -> None:
         for name in ("DECISIONS_PATH", "ROADMAP_PATH", "ANSWERS_PATH", "CALENDAR_PATH"):
             setattr(publish, name, os.path.join(tmp, name.lower() + ".json"))
         board.CALENDAR_PATH = publish.CALENDAR_PATH
+        common.LOG_PATH = os.path.join(tmp, "coach.log")  # 本物の記録に書かない(見直しの 7 番)
 
         # 1. タブが無ければ隠しタブで作る
         fake = FakeSheets()
@@ -155,6 +156,10 @@ def main() -> None:
         lines = board.decision_lines()
         check("待ち 1 件・読んでいない答え 1 件", lines == ["判断 1 件が待っています(Web ツールの予定の画面で答えられます)",
                                                    "答え 1 件は、次の会話で Claude が読みます"])
+        with open(publish.DECISIONS_PATH, "w", encoding="utf-8") as f:
+            f.write('[{"id": 1}, "文字だけ"]')  # 形が崩れた一覧
+        check("一覧が崩れても止まらず 1 行で知らせる", board.decision_lines() == ["判断の一覧が読めません(次の会話で Claude が直します)"])
+        check("試験の記録は一時の場所へ", os.path.exists(common.LOG_PATH) and common.LOG_PATH.startswith(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("全部 OK" if not FAILS else f"NG {len(FAILS)} 件")

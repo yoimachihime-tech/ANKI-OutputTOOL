@@ -7,6 +7,7 @@
     "verify": "node verify_web_parity.mjs",
     "verify:grammar-multi": "node verify_grammar_multi_parity.mjs",
     "test:ui": "node test_web_ui.mjs",
+    "test:coach": "node test_coach_ui.mjs",
     "test:tts": "node test_tts.mjs",
     "test:gemini": "node test_gemini.mjs",
     "test:sheets": "node test_sheets.mjs",
@@ -14,7 +15,7 @@
     "test:worker": "node test_worker.mjs",
     "test:quota": "node test_quota.mjs",
     "test:due-counter": "node test_due_counter.mjs",
-    "test": "node verify_web_parity.mjs && node verify_grammar_multi_parity.mjs && node test_web_ui.mjs && node test_tts.mjs && node test_gemini.mjs && node test_sheets.mjs && node test_sync.mjs && node test_worker.mjs && node test_quota.mjs && node test_due_counter.mjs"
+    "test": "node verify_web_parity.mjs && node verify_grammar_multi_parity.mjs && node test_web_ui.mjs && node test_coach_ui.mjs && node test_tts.mjs && node test_gemini.mjs && node test_sheets.mjs && node test_sync.mjs && node test_worker.mjs && node test_quota.mjs && node test_due_counter.mjs"
   },
   "dependencies": {
     "jszip": "3.10.1",

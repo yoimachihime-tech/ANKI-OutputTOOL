@@ -15,7 +15,7 @@
      言われる」という症状が出た。**docs/ 配下を変更したらこの値も
      更新すること**(日付+連番。app.js が import する lib/*.js を
      変更した場合は、そちらにも同じ考え方が必要になる点に注意)。 -->
-<link rel="stylesheet" href="./style.css?v=20261208b">
+<link rel="stylesheet" href="./style.css?v=20261208c">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
@@ -91,6 +91,12 @@
            モバイル判定で hidden を外す(既定は隠す)。 -->
       <a id="header-launch-tts" class="ghost button-like" href="ankitts://start"
          title="PC上のTTSツール(既存apkgに音声を付ける)を起動します" hidden>🔊 TTS</a>
+      <!-- 「予定」と「ツール」の行き来(2026-12-08追加)。ふだん開くのは「予定と判断」の
+           画面だけで、カードを作るタブ(単語〜一括出力)は ?tools=1 の時だけ出す。
+           存在を忘れないよう、どちらの画面にも相手を別のタブで開くボタンを常に置く
+           (app.js の applyViewMode が、いまの画面に合わない方を隠す)。 -->
+      <a id="header-open-tools" class="ghost button-like" href="?tools=1" target="_blank" rel="noopener" title="カードを作るタブ(単語・AIに質問・習熟用・DailyConversation・一括出力)を別のタブで開きます">ツール ↗</a>
+      <a id="header-open-plan" class="ghost button-like" href="./" target="_blank" rel="noopener" title="予定と判断の画面を別のタブで開きます" hidden>予定 ↗</a>
       <button type="button" id="settings-toggle" class="ghost" aria-controls="settings" aria-expanded="false">⚙ 設定</button>
     </div>
   </div>
@@ -457,6 +463,50 @@
      表示状態か分かりにくいという指摘への対応。 -->
 <div id="main-content">
 
+<!-- ======================== 予定と判断(2026-12-08追加) ========================
+     ふだん開いた時に出るのはここだけ(?tools=1 の時は隠す)。中身は PC(coach/publish.py)が
+     スプレッドシートの隠しタブ _Coach に書いた物で、app.js の loadCoachView が描く。
+     シートから来た文字はすべて textContent で入れる(HTML として差し込まない)。 -->
+<div id="coach-view">
+  <section id="coach-signin-card" class="card" hidden>
+    <p>ログインすると予定と判断が出ます。</p>
+    <button type="button" id="coach-signin" class="primary">Googleにログイン</button>
+  </section>
+  <p id="coach-status" class="status" role="status" aria-live="polite"></p>
+  <section id="coach-empty" class="card" hidden>
+    <p>PC がまだ書いていません(毎朝 4:30 と 12:00)。</p>
+  </section>
+  <div id="coach-body" hidden>
+    <section class="card">
+      <h2>① 今日</h2>
+      <div id="coach-today"></div>
+    </section>
+    <section class="card">
+      <h2>② 判断を待つ物</h2>
+      <div id="coach-decisions"></div>
+    </section>
+    <section class="card">
+      <h2>③ カレンダー(3 週)</h2>
+      <p class="hint">上の種類を押してから日を押します。今日は変えられません(予定カードに効くのは次の朝から)。</p>
+      <div id="coach-kinds" class="coach-kinds" role="group" aria-label="日の種類"></div>
+      <div id="coach-calendar" class="coach-calendar"></div>
+      <p id="coach-calendar-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="card">
+      <h2>④ 完了までの予定</h2>
+      <div id="coach-roadmap"></div>
+    </section>
+    <section class="card">
+      <h2>⑤ PC が最後に書いた時刻</h2>
+      <p id="coach-published"></p>
+    </section>
+  </div>
+  <p><button type="button" id="coach-reload" class="ghost">↻ 読み直す</button></p>
+</div>
+
+<!-- カードを作るタブ(?tools=1 の時だけ出す。2026-12-08) -->
+<div id="tools-view" hidden>
+
 <!-- 入力元タブ(単語 / AIに質問 / 習熟用 / DailyConversation / 一括出力) -->
 <nav class="tabbar" role="tablist">
   <!-- 各タブの「まだ出力していない件数」をバッジで出す(2026-10-05追加)。
@@ -764,6 +814,8 @@ placeholder="I go to the park yesterday. She don't like coffee."></textarea>
 
 </div>
 
+</div><!-- /#tools-view -->
+
 </div><!-- /#main-content -->
 
 <!-- カードプレビュー(全タブ共通) -->
@@ -788,6 +840,6 @@ placeholder="I go to the park yesterday. She don't like coffee."></textarea>
      index.html と app.js の版が食い違うと、bindEvents() が参照するIDの
      食い違いでアプリ全体が動かなくなりうるため、両者を必ず一緒に
      読み込ませる。 -->
-<script type="module" src="./app.js?v=20261208b"></script>
+<script type="module" src="./app.js?v=20261208c"></script>
 </body>
 </html>

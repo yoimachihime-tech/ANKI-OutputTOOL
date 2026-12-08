@@ -286,7 +286,10 @@ console.log('Web版UIの通し動作テスト(jsdom / Gemini APIはモック)\n'
 // --- ページを読み込む ---
 const html = readFileSync(join(DOCS, 'index.html'), 'utf8');
 const dom = new JSDOM(html, {
-  url: 'http://localhost:8000/',
+  // ?tools=1 で開く(2026-12-08)。ふだん開いた時は「予定と判断」の画面だけが出て、
+  // このファイルが確かめるタブ(単語〜一括出力)は ?tools=1 の時だけ出るため。
+  // 予定の画面そのものは test_coach_ui.mjs が確かめる。
+  url: 'http://localhost:8000/?tools=1',
   runScripts: 'outside-only',
   pretendToBeVisual: true,
 });
@@ -550,6 +553,25 @@ if ($('settings').hidden === true && $('main-content').hidden === false) {
   ok('起動直後は設定が隠れ、通常画面(タブ)が表示されている');
 } else {
   fail('起動直後の設定/通常画面の表示状態がおかしい');
+}
+
+// ?tools=1 の時は今までのタブが出て、予定の画面は隠れる(2026-12-08)。
+// ヘッダーには逆向きの「予定 ↗」(別のタブで ? 無しへ)が出る。
+{
+  const toolsShown = $('tools-view') && !$('tools-view').hidden;
+  const coachHidden = $('coach-view') && $('coach-view').hidden;
+  if (toolsShown && coachHidden) ok('?tools=1 では今のタブが出て、予定の画面は隠れている');
+  else fail(`?tools=1 の表示がおかしい(tools-view: ${$('tools-view')?.hidden}, coach-view: ${$('coach-view')?.hidden})`);
+  const plan = $('header-open-plan');
+  if (plan && !plan.hidden && plan.getAttribute('target') === '_blank' && plan.getAttribute('href') === './'
+    && !$('header-open-tools').hidden === false) {
+    ok('?tools=1 ではヘッダーに「予定 ↗」(target=_blank で ? 無し)が出て、「ツール ↗」は隠れる');
+  } else {
+    fail('?tools=1 のヘッダーの「予定 ↗」/「ツール ↗」がおかしい');
+  }
+  const activeTab = window.document.querySelector('.tab-btn.active')?.dataset.tab;
+  if (activeTab === 'word') ok('?tools=1 で開いた直後は今までどおり「単語」タブ');
+  else fail(`?tools=1 で開いた直後のタブがおかしい: ${activeTab}`);
 }
 
 // PC上のローカルTTSツールの起動ボタン(2026-08-19追加)。⚙設定の中だけに置いた

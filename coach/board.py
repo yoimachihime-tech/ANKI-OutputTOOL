@@ -243,11 +243,15 @@ def write3_mark(col, day: dt.date, rollover: int) -> str:
 
 def decision_lines() -> list:
     """判断の待ちと、Claude がまだ読んでいない答えの数(中身は Web ツールの予定の画面に出す)"""
-    import publish
-    asked = [d.get("id") for d in publish.read_json(publish.DECISIONS_PATH, [])]
-    answers = {a.get("id"): a for a in publish.read_json(publish.ANSWERS_PATH, [])}
-    waiting = sum(1 for i in asked if i not in answers)
-    unread = sum(1 for a in answers.values() if not a.get("read"))
+    try:  # 一覧が壊れていても、朝の看板と予定カードは止めない(見直しの 1 番)
+        import publish
+        asked = [d.get("id") for d in publish.read_json(publish.DECISIONS_PATH, [])]
+        answers = {a.get("id"): a for a in publish.read_json(publish.ANSWERS_PATH, [])}
+        waiting = sum(1 for i in asked if i not in answers)
+        unread = sum(1 for a in answers.values() if not a.get("read"))
+    except Exception as e:  # noqa: BLE001
+        common.log(f"判断の一覧が読めません: {e!r}")
+        return ["判断の一覧が読めません(次の会話で Claude が直します)"]
     out = []
     if waiting:
         out.append(f"判断 {waiting} 件が待っています(Web ツールの予定の画面で答えられます)")
