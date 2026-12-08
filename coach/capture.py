@@ -37,6 +37,8 @@ TIPS_MODEL_NAME = "母艦 Tips v1"
 STATE_PATH = os.path.join(common.DATA_DIR, "capture_state.json")
 STATUS_HEADER = "カード化"
 MAX_FAILS = 3
+STOP_AFTER_APPEND = ("止め: 添削結果への追記の後で止まりました。添削結果の表にこの英文が入っていないか確かめ、"
+                     "この印を消すとやり直します。")
 KINDS = ("単語", "表現", "英文", "文法の質問", "Tips")
 # 音声を付ける欄(名前で決める。新しい型が来てもこの規則で拾う)
 TTS_FIELD_NAMES = {"Answer", "Example", "English"}
@@ -104,7 +106,8 @@ class FormSheet:
             spreadsheetId=self.spreadsheet_id, range=f"'{self.sheet_name}'").execute()
         return res.get("values", [])
 
-    def read_rows(self) -> list:
+    def read_rows(self, write_header: bool = True) -> list:
+        """write_header=False(下見)では、「カード化」の列が無くても見出しを書かない(下見はシートに書かない)。"""
         values = self._values()
         if not values:
             return []
@@ -120,7 +123,8 @@ class FormSheet:
                 raise common.CoachStop(f"フォームの回答のタブに「{HEADER_ALIASES[need][0]}」の列がありません: {headers}")
         if "status" not in idx:
             idx["status"] = len(headers)
-            self._write_cell(0, idx["status"], STATUS_HEADER)
+            if write_header:
+                self._write_cell(0, idx["status"], STATUS_HEADER)
         self.idx = idx
         rows = []
         for n, raw in enumerate(values[1:], start=1):
@@ -139,15 +143,22 @@ class FormSheet:
             body={"values": [[value]]}).execute()
 
     def write_status(self, rows_by_key: dict) -> int:
-        """行を鍵で探し直してから書く(読んだ後に行が増えても、別の行に書かない)。"""
+        """行を鍵で探し直してから書く(読んだ後に行が増えても、別の行に書かない)。
+        全部の行を 1 回の呼び出しで書く(途中で止まって一部の行だけ書かれるのを防ぐ。見直し 22)。"""
+        if not rows_by_key:
+            return 0
         current = {row_key(r): r for r in self.read_rows()}
-        n = 0
+        data = []
         for key, text in rows_by_key.items():
             r = current.get(key)
             if r:
-                self._write_cell(r["sheet_row"], self.idx["status"], text)
-                n += 1
-        return n
+                rng = f"'{self.sheet_name}'!{_col_letter(self.idx['status'])}{r['sheet_row'] + 1}"
+                data.append({"range": rng, "values": [[text]]})
+        if data:
+            self.service.spreadsheets().values().batchUpdate(
+                spreadsheetId=self.spreadsheet_id,
+                body={"valueInputOption": "RAW", "data": data}).execute()
+        return len(data)
 
 
 # ---------------------------------------------------------------------------
@@ -171,9 +182,24 @@ def correction_to_raw_row(c: dict, row_id: str) -> dict:
             "score_comment": c.get("score_comment", "")}
 
 
-def generate_for_row(row: dict, cfg: dict, sheet, apply: bool) -> dict:
+def is_call_error(e: BaseException) -> bool:
+    """行の中身ではなく、呼ぶ所(AI の上限・キー・混雑・回線・シート)の失敗か(見直し 21)。
+    こちらは行の失敗に数えない = 3 晩の「止め」にしない。中身の失敗(AI の答えが壊れている・
+    作れなかった)だけを数える。種類で見分けるので、新しい失敗の文が出てもコードを直さずに済む。"""
+    import gemini_client
+    if isinstance(e, (gemini_client.GeminiCallError, OSError, TimeoutError)):  # URLError も OSError の子
+        return True
+    try:
+        from googleapiclient.errors import HttpError
+    except ImportError:
+        return False
+    return isinstance(e, HttpError)
+
+
+def generate_for_row(row: dict, cfg: dict, sheet, apply: bool, before_append=None) -> dict:
     """1 行から作る中身(JSON にできる形)。{"word": [...], "shuujuku": [...], "grammar": [...],
-    "daily_rows": [...], "tips": [...]}。作れなければ例外。"""
+    "daily_rows": [...], "tips": [...]}。作れなければ例外。
+    before_append: 添削結果のシートへ追記する直前に呼ぶ(帳面に「追記を始めた」と残すため。見直し 23)。"""
     import gemini_client as gc
     key, model = cfg.get("gemini_api_key", ""), cfg.get("gemini_model") or "gemini-flash-latest"
     kind, text, ctx = row["kind"], row["text"], row["context"]
@@ -211,6 +237,8 @@ def generate_for_row(row: dict, cfg: dict, sheet, apply: bool) -> dict:
             import uuid
             if apply:
                 import sheets_writer
+                if before_append:
+                    before_append()
                 ids = sheets_writer.append_correction_rows(
                     sheet.spreadsheet_id, cfg.get("sheets_sheet_name", "添削結果"), bad,
                     os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
@@ -384,6 +412,7 @@ def snapshot(col) -> dict:
 
 
 def verify(col, before: dict, added: list, expect_notes: int, tag: str) -> list:
+    """added は取り込みで増えた全部のカード(00 の中に限らない。見直し 27 = 00 の外に入ったカードを拾うため)。"""
     after = snapshot(col)
     p = []
     if after["revlog"] != before["revlog"]:
@@ -406,20 +435,41 @@ def verify(col, before: dict, added: list, expect_notes: int, tag: str) -> list:
 
 
 def mark_done(entries: list, per_row: dict, state: dict, sheet, cfg: dict) -> None:
-    """送れた後(または送る物が無い時)に、帳面とシートへ「済み」を書く。"""
-    done_text = {}
-    daily_ids = []
+    """送れた後(または送る物が無い時)に、帳面とシートへ「済み」を書く。
+    先に帳面へ「書くべき印」を残してから書く。シートへの書き込みで止まっても、次の回の
+    write_pending_marks が印だけ書き直す(見直し 22)。"""
     for r, made in entries:
-        k = row_key(r)
-        state[k]["done"] = True
-        done_text[k] = status_text(per_row.get(k, {"new": 0, "existing": 0}))
-        daily_ids += [d["id"] for d in made.get("daily_rows") or []]
+        st = state[row_key(r)]
+        st["done"] = True
+        st["status_text"] = status_text(per_row.get(row_key(r), {"new": 0, "existing": 0}))
+        st["daily_pending"] = [d["id"] for d in made.get("daily_rows") or []]
     save_state(state)
-    sheet.write_status(done_text)
+    write_pending_marks(state, sheet, cfg, {row_key(r): r["status"] for r, _ in entries})
+
+
+def write_pending_marks(state: dict, sheet, cfg: dict, sheet_status: dict) -> int:
+    """帳面で済みなのに、シートにまだ「済み」が無い行(と、添削結果の「Anki出力済み」が残っている行)へ
+    印だけ書く。sheet_status: 行の鍵 → シートの今の印。書いた行の数を返す。"""
+    texts, daily_ids, keys = {}, [], []
+    for k, st in state.items():
+        if not st.get("done"):
+            continue
+        if st.get("status_text") and not str(sheet_status.get(k, "")).startswith("済み"):
+            texts[k] = st["status_text"]
+        if st.get("daily_pending"):
+            daily_ids += st["daily_pending"]
+            keys.append(k)
+    texts = {k: v for k, v in texts.items() if k in sheet_status}  # シートから消えた行には書かない
+    if texts:
+        sheet.write_status(texts)
     if daily_ids:
         import sheets_writer
         sheets_writer.mark_rows_as_exported(cfg["sheets_spreadsheet_id"], cfg.get("sheets_sheet_name", "添削結果"),
                                             daily_ids, os.environ["SHEETS_WRITER_CREDENTIALS"], log=common.log)
+        for k in keys:
+            state[k]["daily_pending"] = []
+        save_state(state)
+    return len(texts)
 
 
 # ---------------------------------------------------------------------------
@@ -493,38 +543,79 @@ def main() -> None:
     else:
         try:
             sheet = FormSheet(cfg)
-            rows = sheet.read_rows()
+            rows = sheet.read_rows(write_header=args.apply)
         except common.CoachStop as e:
             common.fail(str(e))
             return
 
+    # 0. 前の回に済みになったのに、シートへ印を書けなかった行へ、印だけ書く(見直し 22)
+    if args.apply and sheet:
+        n = write_pending_marks(state, sheet, cfg, {row_key(r): r["status"] for r in rows})
+        if n:
+            common.log(f"前の回に書けなかった印を {n} 行に書きました")
+
     # 1. 作る行を選ぶ(済み・止めの行は飛ばす)
-    todo = []
+    todo, failed = [], {}
     for r in rows:
         k = row_key(r)
         st = state.get(k, {})
         if r["status"].startswith(("済み", "止め")) or st.get("done"):
             continue
-        if st.get("fails", 0) >= MAX_FAILS:
-            continue
+        if st.get("fails", 0) >= MAX_FAILS or (st.get("append_started") and not st.get("made")):
+            if r["status"]:
+                continue
+            if not st.get("stop_written"):
+                # 止めの印をまだシートへ書けていない(前の回が途中で落ちた)。やり直さずに印を書く
+                failed[k] = st.get("stop_text") or (
+                    STOP_AFTER_APPEND if st.get("append_started")
+                    else f"止め: {MAX_FAILS} 回作れませんでした。この印を消すとやり直します。")
+                continue
+            # 書いた「止め」の印をユーザーが消した = やり直しの合図(見直し 21。帳面の数だけで飛ばし続けない)
+            for x in ("append_started", "stop_written", "stop_text"):
+                st.pop(x, None)
+            st["fails"] = 0
+            common.log(f"  「{r['text'][:30]}」: 止めの印が消されたので、やり直します")
         todo.append((k, r))
     common.log(f"取り込み: フォームの行 {len(rows)} / これから作る {len(todo)}")
-    if not todo:
+    if not todo and not failed:  # 止めの印だけ書く行がある時は、下で書いてから終わる
         return
 
     # 2. 中身を作る(帳面にあれば使う)
-    entries, failed = [], {}
+    entries = []
+    call_stop = ""
     for k, r in todo:
         st = state.setdefault(k, {})
         if not st.get("made"):
-            try:
-                st["made"] = generate_for_row(r, cfg, sheet, args.apply)
-            except Exception as e:  # noqa: BLE001 — 1 行の失敗で全体を止めない
-                st["fails"] = st.get("fails", 0) + 1
-                word = "止め" if st["fails"] >= MAX_FAILS else f"失敗({st['fails']} 回目)"
-                failed[k] = f"{word}: {e}"[:300]
-                common.log(f"  {r['kind']} 「{r['text'][:30]}」: {failed[k]}")
+            if call_stop:
+                failed[k] = f"待ち(AI・シートを呼べず、今夜は飛ばしました: {call_stop})"[:300]
                 continue
+
+            def note_append(st=st):  # 添削結果へ追記する直前に、帳面へ残す(見直し 23)
+                if args.apply:
+                    st["append_started"] = True
+                    save_state(state)
+            try:
+                st["made"] = generate_for_row(r, cfg, sheet, args.apply, before_append=note_append)
+            except Exception as e:  # noqa: BLE001 — 1 行の失敗で全体を止めない
+                if st.get("append_started"):
+                    # 追記した後に止まった。作り直すと二重に追記するので、ユーザーに確かめてもらう
+                    st["fails"] = MAX_FAILS
+                    failed[k] = f"{STOP_AFTER_APPEND}{e}"[:300]
+                elif is_call_error(e):
+                    # 上限・キー・回線: 行の失敗に数えない。残りの行も同じ目に遭うので、今夜は呼ばない
+                    call_stop = str(e).splitlines()[0][:120]
+                    failed[k] = f"待ち(AI・シートを呼べず: {call_stop})"[:300]
+                else:
+                    st["fails"] = st.get("fails", 0) + 1
+                    word = "止め" if st["fails"] >= MAX_FAILS else f"失敗({st['fails']} 回目)"
+                    failed[k] = f"{word}: {e}"[:300]
+                if failed[k].startswith("止め"):
+                    st["stop_text"] = failed[k]
+                common.log(f"  {r['kind']} 「{r['text'][:30]}」: {failed[k]}")
+                if args.apply:
+                    save_state(state)
+                continue
+            st.pop("append_started", None)
             if args.apply:
                 save_state(state)
         entries.append((r, st["made"]))
@@ -532,6 +623,9 @@ def main() -> None:
 
     if args.apply and failed and sheet:
         sheet.write_status(failed)
+        for k, text in failed.items():
+            if text.startswith("止め"):
+                state.setdefault(k, {})["stop_written"] = True
         save_state(state)
     if not entries:
         return
@@ -574,12 +668,12 @@ def main() -> None:
             target = col
         try:
             before = snapshot(target)
-            did = target.decks.id_for_name(CAPTURE_DECK)
-            before_ids = set(target.db.list("select id from cards where did = ?", did)) if did else set()
+            before_all = set(target.db.list("select id from cards"))
             res = import_apkg.do_import(target, final)
             common.log(f"取り込み: {res}")
-            added = place_new_cards(target, before_ids)
-            problems = verify(target, before, added, expect_notes, f"あなたが追加::{day}")
+            added_all = [c for c in target.db.list("select id from cards") if c not in before_all]
+            added = place_new_cards(target, before_all)
+            problems = verify(target, before, added_all, expect_notes, f"あなたが追加::{day}")
             if res.get("全同期の印が進んだ"):
                 problems.append("取り込みで全同期の印が進んだ")
             if problems:
@@ -597,8 +691,9 @@ def main() -> None:
             return
 
         # 4. 送る → 送れた後に印
-        col, _ = common.sync(col, auth)
+        # 音声を先に送る(見直し 26。カードだけ先に届くと、iPhone が音声の無いカードを先に出しうる。import_apkg と同じ順)
         common.sync_media(col, auth)
+        col, _ = common.sync(col, auth)
         pending = col.db.scalar("select count() from cards where usn = -1") + col.db.scalar("select count() from notes where usn = -1")
         if pending:
             raise common.CoachStop(f"送っていない行が {pending} 残った")
@@ -613,4 +708,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 — pythonw では画面に出ないので、記録に残してから止まる(見直し 24)
+        import traceback
+        common.log("止まりました(思わぬ誤り):\n" + traceback.format_exc())
+        sys.exit(3)

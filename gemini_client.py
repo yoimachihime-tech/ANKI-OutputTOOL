@@ -94,6 +94,12 @@ class GeminiClientError(Exception):
     """Gemini API呼び出し・応答パースに失敗した場合の例外。"""
 
 
+class GeminiCallError(GeminiClientError):
+    """API を呼ぶ段で失敗した(上限・キー・混雑・回線)。中身の問題ではないので、
+    同じ頼みを後でやり直せば通りうる(2026-12-08 取り込みの見直し 21:夜の取り込みが
+    これを行の失敗に数えないため)。GeminiClientError の子なので、今までの受け取り方は変わらない。"""
+
+
 def _extract_retry_delay_seconds(error_detail_text: str):
     """429エラーのJSON本文から、Google側が示す`retryDelay`(例: "17s")を
     秒数で取り出す。見つからなければNone。"""
@@ -167,7 +173,7 @@ _MODEL_IN_URL_RE = re.compile(r"/models/([^:/]+):")
 
 
 def _switchable(message: str, reason: str) -> "GeminiClientError":
-    err = GeminiClientError(message)
+    err = GeminiCallError(message)
     err.can_switch_model = True
     err.switch_reason = reason
     return err
@@ -249,7 +255,7 @@ def _post_gemini_request(url: str, body: dict, api_key: str, timeout: int,
         try:
             return _post_to_model(fb_url, body, api_key, timeout, max_retries)
         except GeminiClientError as e2:
-            raise GeminiClientError(
+            raise GeminiCallError(
                 f"選んだモデル({model})が使えなかったため予備のモデル({fallback})でも"
                 f"試しましたが、失敗しました。\n・{model}: {e}\n・{fallback}: {e2}"
             ) from e2
@@ -278,7 +284,7 @@ def _post_to_model(url: str, body: dict, api_key: str, timeout: int,
             last_detail = detail
             if e.code == 429:
                 if _is_billing_error(detail):
-                    raise GeminiClientError(
+                    raise GeminiCallError(
                         "このAPIキーのプロジェクトは前払いクレジットが尽きているため"
                         "利用できません(レート制限ではないので、待っても回復しません)。"
                         "\n\n"
@@ -302,7 +308,7 @@ def _post_to_model(url: str, body: dict, api_key: str, timeout: int,
                     delay = _extract_retry_delay_seconds(detail) or _DEFAULT_RETRY_DELAY_SECONDS
                     time.sleep(min(delay, _MAX_RETRY_DELAY_SECONDS))
                     continue
-                raise GeminiClientError(
+                raise GeminiCallError(
                     "Gemini APIの利用上限(レート制限)に達しました。しばらく"
                     "時間をおくか、⚙設定でモデルを変更する、または有料プランへの"
                     f"切り替えをご検討ください。\n詳細: {detail}"
@@ -321,7 +327,7 @@ def _post_to_model(url: str, body: dict, api_key: str, timeout: int,
                     f"\n詳細: {detail}",
                     "overloaded",
                 ) from e
-            raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {detail}") from e
+            raise GeminiCallError(f"Gemini API呼び出しに失敗しました: {detail}") from e
         except Exception as e:  # noqa: BLE001
             last_detail = str(e)
             if _is_timeout(e):
@@ -331,9 +337,9 @@ def _post_to_model(url: str, body: dict, api_key: str, timeout: int,
                     f"⚙設定で別のモデルを選ぶか、時間をおいてもう一度お試しください。\n詳細: {e}",
                     "timeout",
                 ) from e
-            raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {e}") from e
+            raise GeminiCallError(f"Gemini API呼び出しに失敗しました: {e}") from e
 
-    raise GeminiClientError(f"Gemini API呼び出しに失敗しました: {last_detail}")
+    raise GeminiCallError(f"Gemini API呼び出しに失敗しました: {last_detail}")
 
 
 def call_gemini(prompt: str, api_key: str, model: str, timeout: int = 60,
@@ -346,7 +352,7 @@ def call_gemini(prompt: str, api_key: str, model: str, timeout: int = 60,
     足したとき、gemini-3.5-flash-lite で指定なしだと2回中1回、
     responseMimeType だけ指定しても3回中1回壊れた。"""
     if not api_key:
-        raise GeminiClientError("Gemini APIキーが設定されていません。")
+        raise GeminiCallError("Gemini APIキーが設定されていません。")
 
     url = GEMINI_ENDPOINT_TMPL.format(model=model)
     body = {"contents": [{"parts": [{"text": prompt}]}]}
@@ -399,7 +405,7 @@ def translate_to_japanese(
     呼び出し回数を減らすほうが、無料枠の1日あたり上限に対して有利。
     """
     if not api_key:
-        raise GeminiClientError("Gemini APIキーが設定されていません。")
+        raise GeminiCallError("Gemini APIキーが設定されていません。")
 
     results: list = [None] * len(sentences)
     for chunk in _chunk_for_batch(list(enumerate(sentences)), batch_size):
@@ -451,7 +457,7 @@ def list_gemini_models(api_key: str, timeout: int = 30) -> list:
     読んでおらず、モデルが増えると後ろの方が一覧から黙って消えていた
     (Web版 docs/lib/gemini.js の listModels と同じ修正)。"""
     if not api_key:
-        raise GeminiClientError("Gemini APIキーが設定されていません。")
+        raise GeminiCallError("Gemini APIキーが設定されていません。")
 
     names = []
     page_token = ""
@@ -546,7 +552,7 @@ def generate_speech_wav(text: str, api_key: str, model: str, voice_name: str,
                         style: str = "", timeout: int = 120) -> bytes:
     """Gemini TTS で text を読み上げ、WAV(16bit)のバイト列を返す。"""
     if not api_key:
-        raise GeminiClientError("Gemini APIキーが設定されていません(Gemini TTSに必要です)。")
+        raise GeminiCallError("Gemini APIキーが設定されていません(Gemini TTSに必要です)。")
     part = {"text": text}
     if style and gemini_tts_supports_style(model):
         part["speechMetadata"] = {"style": style}
@@ -1345,7 +1351,7 @@ def correct_english_text(text: str, api_key: str, model: str, timeout: int = 60)
     シートへの書き込みは行わない(sheets_writer.append_correction_rowsの責務)。
     """
     if not api_key:
-        raise GeminiClientError("Gemini APIキーが設定されていません。")
+        raise GeminiCallError("Gemini APIキーが設定されていません。")
     if not text.strip():
         raise GeminiClientError("添削する英文が空です。")
 

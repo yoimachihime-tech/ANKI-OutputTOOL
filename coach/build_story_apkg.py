@@ -84,12 +84,14 @@ hr{border:none;border-top:1px solid #263350;margin:16px 0}
 # 指で選んだ語を selectionchange で覚えておく(押した瞬間に選びが外れても語が残るように)。
 # AnkiMobile は次のカードでもページを使い回すので、document への受け口は 1 回だけ付け、
 # 中で今のカードの関数(window.__mkcap)を呼ぶ。フォームの URL と欄の番号は config.json の capture_form。
-CAPTURE_JS = r"""<div class="cap"><a id="mkcapa" class="capbtn" href="#">＋ 追加</a></div>
+# 出どころ: 題(.series/.ep)がそのカードの面に無い時(01 聞く の裏など)は、Anki が埋めるデッキの名前
+# ({{Subdeck}})を使う(2026-12-08 iPhone から届いた 1 行目が「01 聞く · 」で終わっていた。型ごとに場合分けしない)。
+CAPTURE_JS = r"""<div class="cap"><a id="mkcapa" class="capbtn" href="#">＋ 追加</a><span class="capdeck" style="display:none">{{Subdeck}}</span></div>
 <script>(function(){
 var F=__FORM__,L=__LABEL__,a=document.getElementById('mkcapa');if(!a)return;var sel='',ctx='';
 function t(q){var e=document.querySelector(q);return e?(e.innerText||e.textContent).replace(/\s+/g,' ').trim():'';}
 function link(){var c=ctx||t('.read')||t('.msgs');c=c.slice(0,400);
-var s=L+' · '+[t('.series'),t('.ep')].filter(Boolean).join(' ');
+var w=[t('.series'),t('.ep')].filter(Boolean).join(' ')||t('.capdeck');var s=w?L+' · '+w:L;
 var p='usp=pp_url&'+F.text+'='+encodeURIComponent(sel)+'&'+F.context+'='+encodeURIComponent(c)+'&'+F.source+'='+encodeURIComponent(s);
 return F.url+(F.url.indexOf('?')<0?'?':'&')+p;}
 function upd(){var g=window.getSelection?window.getSelection():null,s=g?String(g).replace(/\s+/g,' ').trim():'';

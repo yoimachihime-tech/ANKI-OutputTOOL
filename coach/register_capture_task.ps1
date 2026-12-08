@@ -13,7 +13,8 @@ if (-not (Test-Path $script)) { throw "capture.py not found: $script" }
 $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$script`" --apply" -WorkingDirectory (Split-Path $PSScriptRoot)
 $trigger = New-ScheduledTaskTrigger -Daily -At $Time
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
-    -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
+    -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
+# 4 hours: media sync may wait up to 90 min, plus AI calls and two collection syncs (review item 25, 2026-12-08)
 Register-ScheduledTask -TaskName "AnkiCoach Capture" -Action $action -Trigger $trigger -Settings $settings `
     -Description "Google Form -> Anki cards (coach/capture.py). Log: %LOCALAPPDATA%\AnkiCoach\coach.log" -Force | Out-Null
 Get-ScheduledTask -TaskName "AnkiCoach Capture" | Select-Object TaskName, State

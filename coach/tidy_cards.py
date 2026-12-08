@@ -31,10 +31,14 @@ def restore(dst: str) -> None:
     """写しへ戻す。写しは最初の同期の後に取った物で、その後は何も送っていないので、戻しても AnkiWeb と食い違わない。"""
     import shutil
 
+    # 先に一時のファイルへ写してから置き換える(2026-12-08 取り込みの見直し 25:写す途中で止められると、
+    # 本物が半分だけ書かれた壊れたファイルになる。os.replace は置き換えが一度に起きる)
+    tmp = common.COL_PATH + ".restoring"
+    shutil.copy2(dst, tmp)
     for ext in ("-wal", "-shm"):
         if os.path.exists(common.COL_PATH + ext):
             os.remove(common.COL_PATH + ext)
-    shutil.copy2(dst, common.COL_PATH)
+    os.replace(tmp, common.COL_PATH)
     common.log(f"写しを戻しました: {dst}")
 
 
