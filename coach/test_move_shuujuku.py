@@ -83,6 +83,29 @@ def add_answer_now(col, did):
                    "values (?, ?, -1, 3, 1, 0, 2500, 5000, 1)", int(time.time() * 1000) - 60000, cid)
 
 
+def check_own_preset(col, did, src_conf, tag):
+    """移した後は専用のプリセット(元の値の写し)で、S7 の「03 の新規」のつまみが分け合いで止まらない(止める物 B)"""
+    import deck_knobs
+    conf = col.decks.get_config(col.decks.get(did)["conf"])
+    ok(f"{tag} 行き先は専用のプリセット 母艦 02 習熟用", conf["name"] == "母艦 02 習熟用", conf["name"])
+    same = (conf["new"]["perDay"], conf["rev"]["perDay"], conf.get("desiredRetention")) == \
+           (src_conf["new"]["perDay"], src_conf["rev"]["perDay"], src_conf.get("desiredRetention"))
+    ok(f"{tag} 専用のプリセットは元の値(新規・復習の上限・望む正答率)のまま", same)
+    spec = deck_knobs.load_spec(os.path.join(HERE, "deck_limits.json"))
+    for knob in spec.get("つまみ") or []:
+        shared = deck_knobs.shared_decks(col, knob)
+        ok(f"{tag} つまみ {knob['名前']} は習熟用と分け合わない", not any("習熟用" in n for n in shared), str(shared[:3]))
+
+
+def pythonw_check():
+    """stdout が無い(pythonw の朝のタスク)形でも落ちない(止める物 A)。済みの印のある近道で回す"""
+    code = ("import sys, runpy; sys.stdout = None; sys.stderr = None; sys.argv = ['move_shuujuku.py', '--apply']\n"
+            "runpy.run_path(r'" + SCRIPT + "', run_name='__main__')")
+    env = dict(os.environ, LOCALAPPDATA=TMP, PYTHONUTF8="1")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", env=env)
+    ok("7 stdout が無くても(pythonw)終了コード 0", r.returncode == 0, (r.stdout + r.stderr)[-300:])
+
+
 def make_filtered(col, did, n=3):
     """元のデッキのカードを n 枚、フィルターデッキへ入れる。入れたカードの id を返す。"""
     cids = col.db.list("select id from cards where did = ? and queue >= 0 limit ?", did, n)
@@ -107,6 +130,7 @@ def main():
     s = src_deck(col)
     n_src = col.db.scalar("select count() from cards where did = ? or odid = ?", s.id, s.id)
     fid, fcids = make_filtered(col, s.id)
+    src_conf_rename = col.decks.get_config(col.decks.get(s.id)["conf"])
     col.close(downgrade=False)
     before = stats(p1)
     code, out = run(p1)
@@ -123,6 +147,7 @@ def main():
     ok(f"1 行き先にカード {n_src} 枚", n_t == n_src, str(n_t))
     still = sorted(col.db.list("select id from cards where did = ? and odid = ?", fid, s.id))
     ok(f"2 フィルターのカード {len(fcids)} 枚はフィルターに入ったまま・家は行き先", still == fcids and len(fcids) > 0)
+    check_own_preset(col, s.id, src_conf_rename, "1")
     col.close(downgrade=False)
     code, out = run(p1)
     ok("1 2 回目の下見は移す物なし", code == 0 and "移す物はありません" in out, out.strip())
@@ -132,7 +157,7 @@ def main():
     p3 = copy(args.src, "merge")
     col = Collection(p3)
     s = src_deck(col)
-    src_conf = s["conf"] if isinstance(s, dict) else col.decks.get(s.id)["conf"]
+    src_conf = col.decks.get_config(col.decks.get(s.id)["conf"])
     tid = col.decks.id(TARGET, create=True)  # 取り込みでできた形 = 既定のプリセット
     pre = col.db.list("select id from cards where did = ? limit 2", s.id)
     col.set_deck(pre, tid)  # 行き先に先に 2 枚
@@ -151,7 +176,7 @@ def main():
     ok(f"3 行き先にカード {n_all} 枚", n_t == n_all, str(n_t))
     still = sorted(col.db.list("select id from cards where did = ? and odid = ?", fid, tid))
     ok(f"3 フィルターのカード {len(fcids)} 枚の家は行き先・フィルターに入ったまま", still == fcids and len(fcids) > 0)
-    ok("3 行き先は元のプリセットを引き継ぐ", col.decks.get(tid)["conf"] == src_conf, str(col.decks.get(tid)["conf"]))
+    check_own_preset(col, tid, src_conf, "3")
     col.close(downgrade=False)
     code, out = run(p3)
     ok("3 2 回目の下見は移す物なし", code == 0 and "移す物はありません" in out, out.strip())
@@ -190,6 +215,7 @@ def main():
         f.write("done\n")
     code, out = run(None, "--apply")
     ok("4 済みの印があれば何もせず終了コード 0", code == 0 and "済み" in out, out.strip())
+    pythonw_check()
 
     shutil.rmtree(TMP, ignore_errors=True)
     print("全部 OK" if BAD == 0 else f"NG {BAD} 件")

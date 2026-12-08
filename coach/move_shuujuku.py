@@ -71,10 +71,30 @@ def totals(col) -> tuple:
             len(col.decks.all_names_and_ids()), col.db.scalar("select scm from col"))
 
 
+OWN_PRESET = "母艦 02 習熟用"
+
+
+def own_preset(col, did) -> None:
+    """移した習熟用に専用のプリセットを付ける(今のプリセットの写し = 上限・望む正答率はそのまま)。
+    03 のプリセット(母艦 03 弱点)を 02 の行と分け合うと、S7 の「03 の新規」のつまみが毎朝書けなくなるため
+    (deck_knobs.shared_decks。2026-12-08 の完了の点検の止める物 B)。もう付いていれば何もしない"""
+    d = col.decks.get(did)
+    confs = {c["name"]: c for c in col.decks.all_config()}
+    if col.decks.get_config(d["conf"])["name"] == OWN_PRESET:
+        return
+    if OWN_PRESET in confs:
+        conf_id = confs[OWN_PRESET]["id"]
+    else:
+        conf_id = col.decks.add_config_returning_id(OWN_PRESET, clone_from=col.decks.get_config(d["conf"]))
+    d["conf"] = conf_id
+    col.decks.save(d)
+
+
 def write(col, p) -> None:
     sid, _src, target, tid = p
     if tid is None:
         col.decks.rename(sid, target)
+        own_preset(col, sid)
         return
     home = col.db.list("select id from cards where did = ? and odid = 0", sid)
     if home:
@@ -95,6 +115,7 @@ def write(col, p) -> None:
         dst["conf"] = src["conf"]
         col.decks.save(dst)
     col.decks.remove([sid])
+    own_preset(col, tid)
 
 
 def describe(col, p) -> list:
@@ -102,10 +123,11 @@ def describe(col, p) -> list:
     lines = [f"移す: {src} → {target}(カード {subtree_cards(col, sid)} 枚・"
              f"そのうちフィルターデッキに入っている {col.db.scalar('select count() from cards where odid = ?', sid)} 枚)"]
     if tid is None:
-        lines.append("やり方: 名前替え(デッキの id・プリセット・新規の上限はそのまま)")
+        lines.append("やり方: 名前替え(デッキの id はそのまま)")
     else:
         lines.append(f"やり方: 行き先 {target} がもうある(カード {subtree_cards(col, tid)} 枚)ので、"
                      "カードを移して空の元のデッキを消す")
+    lines.append(f"プリセット: 専用の「{OWN_PRESET}」(今のプリセットの写し = 上限・望む正答率は同じ)")
     return lines
 
 
@@ -122,7 +144,8 @@ def mark_done() -> None:
 
 
 def main(argv=None) -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout is not None:  # pythonw(朝のタスク)では stdout が無い(2026-12-08 の完了の点検の止める物 A)
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--col")
@@ -215,4 +238,11 @@ def main(argv=None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 — pythonw では画面に出ないので、記録に残してから止まる
+        import traceback
+        common.log("習熟用の移し: 止まりました(思わぬ誤り):\n" + traceback.format_exc())
+        sys.exit(3)
