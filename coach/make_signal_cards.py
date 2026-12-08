@@ -32,7 +32,12 @@ FIELDS = ["題", "すること", "リンク", "リンクの文字", "押し方"]
 # 再学習の段。空だと FSRS の「もう一度」に最大間隔 1 が効かず 5〜10 日先に飛ぶ(見直しで写しで確かめた)。
 # 1 日を 2 つにすると、どの段でも 4 つのボタンが全部 1 日になる(1 つだと再学習中の「難しい」が 2 日)
 LAPSE_DELAYS = [1440.0, 1440.0]
-PRESS ="したら「正解」。できない日は「難しい」(どちらも明日また出ます)。"
+# 押し方(2026-12-08 のユーザーの決め = ボタンの意味をすべてのデッキでそろえる。button_rule.py と同じ意味)。
+# しなかった日は押さない = コーチが夜に記録から見分ける。どのボタンでも明日また出る。
+PRESS = ("できたら「正解」(きつかったら「難しい」・楽すぎたら「簡単」)。やってみたができなかったら「もう一度」。"
+         "しなかった日は押さずにそのままで大丈夫です。")
+PRESS_OUTSIDE = ("ちょうどよければ「正解」・難しすぎたら「難しい」・易しすぎたら「簡単」・聞いたがほとんど分からなかったら"
+                 "「もう一度」。聞かなかった日は押さずにそのままで大丈夫です(難しさは次の 1 本に生かします)。")
 # (鍵, 題, すること, リンクの作り方)。リンクの作り方: "form" = 取り込みのフォーム / "outside" = 外の 1 本
 SIGNALS = [
     ("write3", "書く:今日の 3 文",
@@ -41,6 +46,8 @@ SIGNALS = [
     ("outside1", "今日の 1 本",
      "決めた番組を 10〜20 分、聞く(見る)。字幕・文字起こしは見てよい。分からない所は飛ばす。", "outside"),
 ]
+# 中身の一部を today_pick.py が毎晩書き換える合図(ここは作る時と、題・押し方だけを書く)
+PICK_OWNS = {"outside1"}
 FRONT = """<div class="sig"><div class="t">{{題}}</div><div class="d">{{すること}}</div>
 {{#リンク}}<a class="go" href="{{リンク}}">{{リンクの文字}}</a>{{/リンク}}
 <div class="p">{{押し方}}</div></div>"""
@@ -70,7 +77,7 @@ def wanted(cfg: dict) -> list:
         if kind == "outside" and not url:
             todo += "(番組はまだ決まっていません。決めたら PC で設定します)"
         out.append((key, [html.escape(title), html.escape(todo), html.escape(url, quote=True),
-                          html.escape(text), html.escape(PRESS)]))
+                          html.escape(text), html.escape(PRESS_OUTSIDE if kind == "outside" else PRESS)]))
     return out
 
 
@@ -89,7 +96,12 @@ def plan(col, cfg):
         nid = col.db.scalar("select id from notes where guid = ?", guid_for(key))
         if nid is None:
             adds.append((key, fields))
-        elif col.get_note(nid).fields != fields:
+            continue
+        cur = col.get_note(nid).fields
+        if key in PICK_OWNS:
+            # 「すること・リンク・リンクの文字」の持ち主は today_pick.py(毎晩書き換える)。ここでは触らない
+            fields = [fields[0]] + cur[1:4] + fields[4:]
+        if cur != fields:
             edits.append((nid, key, fields))
     conf = {c["name"]: c for c in col.decks.all_config()}.get(PRESET)
     preset = bool(conf is None or col.decks.get(did).get("conf") != conf["id"]

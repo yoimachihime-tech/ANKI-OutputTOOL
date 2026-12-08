@@ -1,0 +1,21 @@
+{
+  "_説明": "「今日の 1 本」の段の表(2026-12-08 のユーザーの決め = 段の表から夜のコーチが選ぶ・英検 2 級程度の段 1 から)。段を足す・番組を替える時はこの表だけ直す(コードは直さない)。hosts = リンクにしてよい場所(ほかの場所のリンクは使わない)。",
+  "start_tier": 1,
+  "tiers": [
+    {"tier": 1, "name": "News in Levels(level 2 → 3)", "feed": "https://www.newsinlevels.com/level/level-2/feed/",
+     "hosts": ["www.newsinlevels.com"], "link_text": "今日のニュースを開く",
+     "todo": "やさしい英語のニュースを 1 本。まず level 2 を音声つきで聞いて読み、記事の下の「level 3」へ進んで同じニュースをもう一度。分からない語は飛ばしてよい。"},
+    {"tier": 2, "name": "BBC 6 Minute English", "feed": "https://podcasts.files.bbci.co.uk/p02pc9tn.rss",
+     "hosts": ["www.bbc.co.uk"], "link_text": "今日の回を開く",
+     "todo": "BBC の学習者向けの 6 分の会話を 1 回聞く。ページの文字起こしは見てよい。"},
+    {"tier": 3, "name": "BBC Learning English from the News", "feed": "https://podcasts.files.bbci.co.uk/p05hw4bq.rss",
+     "hosts": ["www.bbc.co.uk"], "link_text": "今日の回を開く",
+     "todo": "本物のニュースの見出しを学習者向けに解説する 9 分前後の回を 1 回聞く。"},
+    {"tier": 4, "name": "NPR Up First", "feed": "https://feeds.npr.org/510318/podcast.xml",
+     "hosts": ["www.npr.org"], "link_text": "今日の回を開く",
+     "todo": "アメリカのニュース番組(ネイティブの速さ・15 分前後)を 1 回聞く。分からない所は飛ばしてよい。"},
+    {"tier": 5, "name": "BBC Global News Podcast", "feed": "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
+     "hosts": ["www.bbc.co.uk"], "link_text": "今日の回を開く",
+     "todo": "BBC の世界のニュース(ネイティブの速さ・25 分前後)。最初の 10〜20 分だけでよい。"}
+  ]
+}
