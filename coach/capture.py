@@ -595,13 +595,14 @@ def main() -> None:
         if r["status"].startswith(("済み", "止め")) or st.get("done"):
             continue
         if st.get("fails", 0) >= MAX_FAILS or (st.get("append_started") and not st.get("made")):
-            if r["status"]:
-                continue
             if not st.get("stop_written"):
-                # 止めの印をまだシートへ書けていない(前の回が途中で落ちた)。やり直さずに印を書く
+                # 止めの印をまだシートへ書けていない(前の回が途中で落ちた)。やり直さずに印を書く。
+                # 今の印(失敗(2 回目)・待ち)が残っていても先にこちらを見る(見直し 29 = 古い印のまま永久に飛ばされた)
                 failed[k] = st.get("stop_text") or (
                     STOP_AFTER_APPEND if st.get("append_started")
                     else f"止め: {MAX_FAILS} 回作れませんでした。この印を消すとやり直します。")
+                continue
+            if r["status"]:
                 continue
             # 書いた「止め」の印をユーザーが消した = やり直しの合図(見直し 21。帳面の数だけで飛ばし続けない)
             for x in ("append_started", "stop_written", "stop_text"):
