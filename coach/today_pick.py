@@ -42,8 +42,12 @@ def load_tiers() -> dict:
 
 def load_state(path: str, tiers: dict) -> dict:
     if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except ValueError as e:
+            # 壊れた記録で段を最初に戻さない(進み具合を失う)= 止めて記録に残す(2026-12-09 の総点検)
+            raise common.CoachStop(f"今日の 1 本の記録が読めません({path}): {e}") from e
     return {"tier": tiers["start_tier"], "easy": 0, "hard": 0, "current": None, "history": []}
 
 
@@ -170,7 +174,11 @@ def main() -> None:
     if args.col and args.state == STATE_PATH:
         ap.error("--col(写し)の時は --state(一時の記録)も指定してください(本物の記録を進めないため)")
     tiers = load_tiers()
-    state = load_state(args.state, tiers)
+    try:
+        state = load_state(args.state, tiers)
+    except common.CoachStop as e:
+        common.fail(str(e))
+        return
     if args.col:
         from anki.collection import Collection
         col, auth = Collection(args.col), None
@@ -219,6 +227,11 @@ def main() -> None:
                 tidy_cards.restore(dst)
                 col = common.open_col()
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+            # 送り切れたかを数える(ほかの夜の台本と同じ確かめ。2026-12-09 の総点検)
+            pending = col.db.scalar("select (select count() from notes where usn = -1)"
+                                    " + (select count() from cards where usn = -1)")
+            if pending:
+                raise common.CoachStop(f"送っていないノート・カードが {pending} 個残った(記録は進めない)")
         save_state(args.state, new_state)  # 書けて送れた後だけ記録を進める
         common.log("今日の 1 本を書き換えました" + ("・AnkiWeb へ送りました" if auth else ""))
     except common.CoachStop as e:

@@ -54,6 +54,15 @@ def copy(src, name):
     shutil.copy2(src, dst)
     if os.path.exists(src + "-wal"):
         shutil.copy2(src + "-wal", dst + "-wal")
+    # 本物は 12/9 4:30 に移し終えた = 写しの中だけで移す前の名前へ戻してから試す(本物は触らない。2026-12-09 の総点検)
+    col = Collection(dst)
+    if not [d for d in col.decks.all_names_and_ids() if d.name.endswith("::習熟用") and d.name != TARGET]:
+        did = col.decks.id_for_name(TARGET)
+        if did:
+            deck = col.decks.get(did)
+            deck["name"] = "03 すきま・自分の弱点::習熟用"
+            col.decks.save(deck)
+    col.close(downgrade=False)
     return dst
 
 

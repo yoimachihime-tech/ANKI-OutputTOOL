@@ -281,7 +281,10 @@ def build(data: dict, out_path: str, start_due: dict = None) -> None:
     import tts_core
 
     if not tts_core.LAMEENC_AVAILABLE:
-        raise SystemExit("lameenc が無いので MP3 を作れません")
+        # SystemExit だと夜の台本の守り(except SystemExit: raise)を素通りし、pythonw では記録に残らない
+        # = 台本が受けて記録する CoachStop にする(2026-12-09 の総点検)
+        import common
+        raise common.CoachStop("lameenc が無いので MP3 を作れません")
     cfg = tts_core.load_config()
     voices = data["voices"]
     # 欄の名前と並びは v1 のまま(変えると取り込みで別の型ができ、全同期の元にもなる)。

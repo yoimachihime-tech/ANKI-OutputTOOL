@@ -45,8 +45,9 @@ CSS = """.card{font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:19
 .wk,.wk div{overflow-wrap:anywhere;max-width:100%}"""
 
 # お題を日替わりで 1 つ出す(JS が動かなければ CSS で 1 つ目)
+# 話題の切り替えは Anki の 1 日(その土地の朝 4 時)で。前は UTC の日 = 日本では朝 9 時、勉強の途中で変わった(2026-12-09 の総点検)
 TOPIC_JS = """<script>(function(){var ls=document.querySelectorAll('.wk .topics');for(var i=0;i<ls.length;i++){
-var it=ls[i].querySelectorAll('li');if(!it.length)continue;var d=Math.floor(Date.now()/86400000);
+var it=ls[i].querySelectorAll('li');if(!it.length)continue;var d=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000-14400000)/86400000);
 ls[i].classList.add('js');it[d%it.length].classList.add('on');}})();</script>"""
 
 

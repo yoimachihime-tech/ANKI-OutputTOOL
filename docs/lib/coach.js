@@ -5,14 +5,15 @@
 // 受け渡しの場所はスプレッドシートの隠しタブ `_Coach`(A 列 = キー、B 列 = JSON)。
 // 読み書きは lib/sheets.js の readCoachState / updateCoachRow が行う。
 // 欄の持ち主は 1 つ(coach/DESIGN.md の「Web ツールを「予定と判断」の画面に」):
-//   PC が書く  : today / decisions / roadmap / kinds / published_at
+//   PC が書く  : today / decisions / roadmap / kinds / published_at / report / status
 //   Web が書く : answers / calendar
+// (report = 週の報告・status = 看板が作れたか。2026-12-09 の総点検で画面に出すようにした)
 // Web は自分の 2 つの行だけを、書く直前に読み直して合わせてから書く
 // (別の端末が先に書いた答え・日付を消さないため)。合わせ方がここにある。
 // ---------------------------------------------------------------------------
 
 /** PC が書く行のキー。Web からは決して書かない。 */
-export const COACH_PC_KEYS = ['today', 'decisions', 'roadmap', 'kinds', 'published_at'];
+export const COACH_PC_KEYS = ['today', 'decisions', 'roadmap', 'kinds', 'published_at', 'report', 'status', 'week'];
 /** Web が書く行のキー。 */
 export const COACH_WEB_KEYS = ['answers', 'calendar'];
 
@@ -66,7 +67,12 @@ export function parseCoachState(values) {
   const today = get('today');
   const arr = (v) => (Array.isArray(v) ? v : []);
   const published = get('published_at');
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const report = obj(get('report'));
+  const status = obj(get('status'));
   return {
+    report: report && typeof report.heading === 'string' ? report : null,
+    status: status && typeof status.ok === 'boolean' ? status : null,
     today: today && typeof today === 'object' && !Array.isArray(today) ? today : null,
     decisions: arr(get('decisions')).filter((d) => d && typeof d === 'object' && d.id),
     roadmap: arr(get('roadmap')).filter((r) => r && typeof r === 'object'),
@@ -74,12 +80,50 @@ export function parseCoachState(values) {
     publishedAt: typeof published === 'string' ? published : null,
     answers: parseAnswers(values?.answers),
     calendar: parseCalendar(values?.calendar),
+    week: parseWeek(get('week')),
   };
 }
 
-/** PC がまだ一度も書いていないか(today も published_at も無い)。 */
+const WEEK_NAMES = ['日', '月', '火', '水', '木', '金', '土']; // Date#getDay の順
+
+/**
+ * PC の表(coach/plan_rules.json)の「曜日の分」「日付の分」(任意のキー week。2026-12-09 の総点検の N7)。
+ * PC がまだ書いていなければ null = カレンダーには Web で押した日だけが出る(今まで通り)。
+ * 日付の分は plan_rules.json そのもの(Web で押した calendar を重ねる前)を受け取る前提。
+ */
+export function parseWeek(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const byDow = v['曜日の分'];
+  if (!byDow || typeof byDow !== 'object' || Array.isArray(byDow)) return null;
+  const d = v['日付の分'];
+  const byDate = d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+  return { byDow, byDate };
+}
+
+/** その日の目安の分(board.py の planned_min と同じ順 = 日付の分 → 曜日の分)。分からなければ null。 */
+export function plannedMinutes(week, key) {
+  if (!week) return null;
+  const num = (x) => (x === '' || x === null || x === undefined || !Number.isFinite(Number(x)) ? null : Number(x));
+  if (Object.prototype.hasOwnProperty.call(week.byDate, key)) return num(week.byDate[key]);
+  return num(week.byDow[WEEK_NAMES[parseKey(key).getDay()]]);
+}
+
+/**
+ * PC が何か書いているか。today・published_at が無くても、判断や status(「看板はまだ一度も作っていません」)
+ * があれば画面を出す(入れた日の夜・看板が作れていない間に、判断が隠れないように。2026-12-09 の総点検)。
+ */
 export function hasPcData(state) {
-  return Boolean(state && (state.publishedAt || state.today));
+  return Boolean(state && (state.publishedAt || state.today || state.status || state.report
+    || (state.decisions && state.decisions.length > 0)));
+}
+
+/**
+ * 答えを PC の台本が使う判断か(量の自動 knob・戻しますか undo・物語などの pc)。
+ * PC 側 coach/publish.py の is_pc_answer と同じ見分け方。
+ */
+export function isPcDecision(decision) {
+  return Boolean(decision && (decision.knob || decision.undo || decision.pc
+    || String(decision.id || '').startsWith('undo-')));
 }
 
 function timeOf(s) {

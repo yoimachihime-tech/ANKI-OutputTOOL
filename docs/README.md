@@ -30,6 +30,11 @@ docs/
     dailyconv.js         シートの行 → DailyConversation の9フィールドへの変換 +
                          ローカル除外リスト(build_grammar_dailyconv_v1_final.py /
                          daily_pending_exclusions.py の Web 版)
+    sync.js              複数端末間の同期のマージ(通信を持たない純粋関数)
+    quota.js             Gemini API の呼び出し回数(上限は 429 応答から学習)
+    dueCounter.js        新規カードの位置(cards.due)の続き番号
+    coach.js             「予定と判断」の画面の部品(隠しタブ _Coach の読み書きの
+                         合わせ方・カレンダー・曜日の休み。読み書きの通信は sheets.js)
   shared/               ← デスクトップ版と共有する資産(自動生成あり)
     word_card_prompt.txt      単語カード生成プロンプト
     grammar_multi_prompt.txt  Grammar Multi(3問)生成プロンプト

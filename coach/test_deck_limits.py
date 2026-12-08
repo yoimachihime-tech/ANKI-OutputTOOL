@@ -182,7 +182,9 @@ def main():
         moved = [n for n in names if ids0[decks0[n]["conf"]] == "Default"]
         kept = [n for n in names if ids0[decks0[n]["conf"]] != "Default"]
         ok(f"1. {head} の Default だったデッキ {len(moved)} 個が {name} に",
-           moved and all(ids[decks1[n]["conf"]] == name for n in moved))
+           # 前の形は本物しだい(12/9 の朝の回で本物はもう付け替え済み)= 後に Default のデッキが無いことを見る
+           all(ids[decks1[n]["conf"]] == name for n in moved)
+           and not [n for n in names if ids[decks1[n]["conf"]] == "Default"])
         ok(f"1. {head} のほかのプリセットのデッキ {len(kept)} 個は触らない",
            all(decks1[n]["conf"] == decks0[n]["conf"] for n in kept), str(kept))
         if head == "04":  # 表の deck_set {"newLimit": null}(2026-12-08 夜の決め:04 も新規を出す)

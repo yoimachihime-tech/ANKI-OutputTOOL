@@ -86,7 +86,9 @@ def row_new_max(col, head: str) -> int:
     did, _name = common.row_deck(col, head)
     ids = list(col.decks.deck_and_child_ids(did))
     q = ",".join("?" * len(ids))
-    return col.db.scalar(f"select max(due) from cards where type = 0 and (did in ({q}) or odid in ({q}))",
+    # フィルターデッキに入っている新規は、due がフィルターでの並び・odue が家での位置 = 家の位置で見る(2026-12-09 の総点検)
+    return col.db.scalar(f"select max(case when odid then odue else due end) from cards "
+                         f"where type = 0 and (did in ({q}) or odid in ({q}))",
                          *ids, *ids) or 0
 
 

@@ -25,7 +25,8 @@ sys.path.insert(1, os.path.dirname(HERE))
 import common  # noqa: E402
 
 TAB = "_Coach"
-PC_KEYS = ("today", "decisions", "roadmap", "kinds", "published_at", "report", "status")
+# week = 曜日の分と表の日付の分(Web のカレンダーで曜日の休みを薄く出す。カレンダーを重ねる前の表の値。2026-12-09 の総点検)
+PC_KEYS = ("today", "decisions", "roadmap", "kinds", "published_at", "report", "status", "week")
 WEB_KEYS = ("answers", "calendar")
 DECISIONS_PATH = os.path.join(common.DATA_DIR, "decisions.json")
 ROADMAP_PATH = os.path.join(common.DATA_DIR, "roadmap.json")
@@ -34,6 +35,7 @@ CALENDAR_PATH = os.path.join(common.DATA_DIR, "calendar.json")
 BOARD_STATE_PATH = os.path.join(common.DATA_DIR, "board_state.json")  # board.py が本物の --apply で通った日
 REPORT_DIR = common.DATA_DIR  # report_YYYY-MM-DD.json(board.py が報告の朝に置く)
 CELL_LIMIT = 45000  # Sheets の 1 セル 50,000 字(_AppSync と同じ余裕)
+UNREADABLE = object()  # 読めない行の印(None = 空の行 と分ける。読めない時は手元の写しを消さない)
 
 
 def read_json(path: str, default):
@@ -84,13 +86,33 @@ class CoachTab:
         return out
 
     def read(self) -> dict:
+        """キー → 中身。同じキーの行が 2 つ以上あれば合わせる(並びはつなぎ、辞書は重ねる = Web の mergeCoachRaws と同じ考え。
+        Web が 1 行にまとめるまでの間に、下の行の答えを取りこぼさない。2026-12-09 の総点検)。読めない行は None"""
+        res = self.service.spreadsheets().values().get(spreadsheetId=self.sid, range=f"'{TAB}'!A:B").execute()
+        raws = {}
+        for raw in res.get("values", []):
+            if raw and raw[0]:
+                raws.setdefault(raw[0], []).append(raw[1] if len(raw) > 1 else "")
         out = {}
-        for k, (_n, v) in self.rows().items():
-            try:
-                out[k] = json.loads(v) if v else None
-            except ValueError:
-                out[k] = None
-                common.log(f"受け渡し: {TAB} の {k} が JSON として読めません(写さない)")
+        for k, vs in raws.items():
+            vals = []
+            for v in vs:
+                try:
+                    vals.append(json.loads(v) if v else None)
+                except ValueError:
+                    vals.append(UNREADABLE)
+                    common.log(f"受け渡し: {TAB} の {k} が JSON として読めません(写さない)")
+            if any(v is UNREADABLE for v in vals):
+                out[k] = UNREADABLE
+            elif all(isinstance(v, list) for v in vals if v is not None) and any(isinstance(v, list) for v in vals):
+                out[k] = [x for v in vals if v for x in v]
+            elif all(isinstance(v, dict) for v in vals if v is not None) and any(isinstance(v, dict) for v in vals):
+                merged = {}
+                for v in vals:
+                    merged.update(v or {})
+                out[k] = merged
+            else:
+                out[k] = vals[0]
         return out
 
     def write(self, values: dict) -> None:
@@ -119,22 +141,35 @@ class CoachTab:
 
 
 def pull(tab: CoachTab) -> tuple:
-    """answers と calendar を写す。answers は id ごとに新しい方を残し、Claude が読んだ印は残す"""
+    """answers と calendar を写す。シートの答えが手元と違えば、シートの方を取る(Web は押した方で置き換えて書くので、
+    シートにある物がいつも後から押した物 = 時刻で比べない。時計の遅い端末の「変える」も入る。2026-12-09 の総点検)。
+    同じ答えなら Claude が読んだ印は残す。読めない行は写さない(手元の前の写しを残す)"""
     tab.ensure()
     got = tab.read()
-    old = {a["id"]: a for a in read_json(ANSWERS_PATH, [])}
     n_new = 0
-    for a in got.get("answers") or []:
-        if not isinstance(a, dict) or not a.get("id"):
-            continue
-        prev = old.get(a["id"])
-        if prev and prev.get("at", "") >= a.get("at", ""):
-            continue
-        n_new += 1
-        old[a["id"]] = dict(a, read=False)
-    write_json(ANSWERS_PATH, sorted(old.values(), key=lambda a: a.get("at", "")))
-    cal = got.get("calendar") or {}
-    cal = {k: v for k, v in cal.items() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(k)) and isinstance(v, str)}
+    answers = got.get("answers")
+    if answers is UNREADABLE:
+        common.log("受け渡し: answers が読めないので、手元の答えはそのまま")
+    else:
+        old = {a["id"]: a for a in read_json(ANSWERS_PATH, [])}
+        latest = {}
+        for a in answers or []:
+            if isinstance(a, dict) and a.get("id"):
+                cur = latest.get(a["id"])  # 2 行を合わせた時に同じ id が 2 つあれば、時刻の新しい方
+                if cur is None or a.get("at", "") >= cur.get("at", ""):
+                    latest[a["id"]] = a
+        for i, a in latest.items():
+            prev = old.get(i)
+            if prev and all(prev.get(k) == a.get(k) for k in ("choice", "note", "at")):
+                continue
+            n_new += 1
+            old[i] = dict(a, read=False)
+        write_json(ANSWERS_PATH, sorted(old.values(), key=lambda a: a.get("at", "")))
+    cal = got.get("calendar")
+    if cal is UNREADABLE or (cal is not None and not isinstance(cal, dict)):
+        common.log("受け渡し: calendar が読めないので、手元のカレンダーはそのまま(Web で押した日を消さない)")
+        return n_new, len(read_json(CALENDAR_PATH, {}))
+    cal = {k: v for k, v in (cal or {}).items() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(k)) and isinstance(v, str)}
     write_json(CALENDAR_PATH, cal)
     return n_new, len(cal)
 
@@ -152,9 +187,13 @@ def today_from_col(col) -> dict:
         return {"board": name, "title": "", "lines": [], "foot": []}
     f = col.get_note(nid).fields
     top, _sep, foot = f[1].partition("<hr>")
+    # Web の画面に出さない行:リンクの行(自分の画面へのリンク = 押せない文になる)と判断の数(画面の ② が今の数を出す)。
+    # 見分けは中身から(<a> を持つ・board.decision_lines の行)= 文を足してもここを直さない(2026-12-09 の総点検)
+    import board
+    foot_rows = [x for x in foot.split("<br>") if "<a " not in x and plain(x) and not board.is_decision_line(plain(x))]
     return {"board": name, "title": plain(f[0]),
             "lines": [plain(x) for x in top.split("<br>") if plain(x)],
-            "foot": [plain(x) for x in foot.split("<br>") if plain(x)]}
+            "foot": [plain(x) for x in foot_rows]}
 
 
 def board_ran_on(day: dt.date) -> bool:
@@ -202,29 +241,53 @@ def push_values(col, today: dt.date = None) -> dict:
               "roadmap": read_json(ROADMAP_PATH, []),
               "kinds": rules.get("カレンダーの種類", []),
               "report": latest_report(),
-              "status": {"ok": ok, "day": day.isoformat(), "message": message, "at": now}}
+              "status": {"ok": ok, "day": day.isoformat(), "message": message, "at": now},
+              "week": plain_week()}
     if ok:
         values["today"] = dict(card, at=now)
         values["published_at"] = now
     return values
 
 
+def plain_week() -> dict:
+    """表 plan_rules.json そのままの 曜日の分・日付の分(board.load_rules は Web のカレンダーを重ねた後なので使わない
+    = 重ねた物を送ると、Web で「元に戻す」をしても次の PC の回まで古い休みが出る)"""
+    import board
+    raw = read_json(board.RULES_PATH, {})
+    return {"曜日の分": raw.get("曜日の分") or {}, "日付の分": raw.get("日付の分") or {}}
+
+
+def close_decisions(ids: list) -> tuple:
+    """Claude の判断(decisions.json)から、処理し終えた id を外す(2026-12-09 のユーザーの決め「判断完了のものは
+    言わなくても閉じて」)。ほかの持ち主のファイル(量の自動・物語・週の報告)は持ち主が閉じるので触らない。
+    返り値 = (閉じた id, Claude のファイルに無かった id)"""
+    mine = read_json(DECISIONS_PATH, [])
+    keep = [d for d in mine if d.get("id") not in ids]
+    done = [d.get("id") for d in mine if d.get("id") in ids]
+    if done:
+        write_json(DECISIONS_PATH, keep)
+    return done, [i for i in ids if i not in done]
+
+
 def all_decisions() -> list:
     """判断の一覧:持ち主ごとのファイル(deck_knobs.DECISION_FILES = Claude・量の自動・物語・週の報告)を合わせる。
-    答えが無いまま閉じた判断(deck_knobs の帳面)と、closes_after_days を過ぎて答えの無い知らせは出さない。
+    帳面で処理し終えた判断(deck_knobs.closed_ids)は出さない。closes_after_days を過ぎた判断は、答えが無い・
+    Claude が読み終えた・PC が使う答え(pc)なら出さない(答えたのに Claude がまだ読んでいない物だけ残す)。
     合わせるのは読む所だけ(ファイルの持ち主は別)"""
     import deck_knobs
     folder = os.path.dirname(DECISIONS_PATH)
     closed = deck_knobs.closed_ids(folder)
-    answered = {a.get("id") for a in read_json(os.path.join(folder, os.path.basename(ANSWERS_PATH)), [])
-                if isinstance(a, dict)}
+    answers = {a.get("id"): a for a in read_json(os.path.join(folder, os.path.basename(ANSWERS_PATH)), [])
+               if isinstance(a, dict)}
+    answered = {i for i, a in answers.items() if not a.get("read")}
     out, seen = [], set()
     lists = [read_json(DECISIONS_PATH, [])] + [read_json(os.path.join(folder, n), [])
                                                for k, n in deck_knobs.DECISION_FILES.items() if k != "decisions"]
     if any(not isinstance(x, list) or any(not isinstance(d, dict) for d in x) for x in lists):
         raise ValueError("判断の一覧の形が崩れている(並びでない・辞書でない行がある)")
     for d in [d for x in lists for d in x]:
-        if d.get("id") in seen or d.get("id") in closed or (expired(d) and d.get("id") not in answered):
+        if d.get("id") in seen or d.get("id") in closed or (
+                expired(d) and (d.get("id") not in answered or is_pc_answer(d, d.get("id")))):
             continue
         seen.add(d.get("id"))
         out.append(d)
@@ -284,12 +347,18 @@ def main() -> None:
     g.add_argument("--pull", action="store_true")
     g.add_argument("--push", action="store_true")
     g.add_argument("--answers", action="store_true")
+    g.add_argument("--close", nargs="+", metavar="ID", help="処理し終えた Claude の判断を閉じる(この後 --push)")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--col")
     ap.add_argument("--today", help="試し用:この日の看板の回を見る(YYYY-MM-DD)")
     args = ap.parse_args()
     if args.answers:
         show_answers()
+        return
+    if args.close:
+        done, other = close_decisions(args.close)
+        print(f"閉じた判断: {done or 'なし'}" + (f"(Claude の一覧に無い = 持ち主が閉じる: {other})" if other else "")
+              + "。画面へは --push で")
         return
     import tts_core
     cfg = tts_core.load_config()

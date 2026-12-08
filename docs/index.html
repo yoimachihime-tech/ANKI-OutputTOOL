@@ -15,7 +15,7 @@
      言われる」という症状が出た。**docs/ 配下を変更したらこの値も
      更新すること**(日付+連番。app.js が import する lib/*.js を
      変更した場合は、そちらにも同じ考え方が必要になる点に注意)。 -->
-<link rel="stylesheet" href="./style.css?v=20261208d">
+<link rel="stylesheet" href="./style.css?v=20261209a">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
@@ -481,6 +481,10 @@
       <h2>① 今日</h2>
       <div id="coach-today"></div>
     </section>
+    <section id="coach-report-section" class="card" hidden>
+      <h2>週の報告</h2>
+      <div id="coach-report"></div>
+    </section>
     <section class="card">
       <h2>② 判断を待つ物</h2>
       <div id="coach-decisions"></div>
@@ -840,6 +844,6 @@ placeholder="I go to the park yesterday. She don't like coffee."></textarea>
      index.html と app.js の版が食い違うと、bindEvents() が参照するIDの
      食い違いでアプリ全体が動かなくなりうるため、両者を必ず一緒に
      読み込ませる。 -->
-<script type="module" src="./app.js?v=20261208d"></script>
+<script type="module" src="./app.js?v=20261209a"></script>
 </body>
 </html>

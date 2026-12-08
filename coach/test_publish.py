@@ -73,6 +73,15 @@ class _Exec:
         return self.v
 
 
+def _closed_ids_check(tmp: str) -> bool:
+    import deck_knobs
+    folder = os.path.join(tmp, "closed")
+    os.makedirs(folder, exist_ok=True)
+    publish.write_json(os.path.join(folder, "deck_knobs.json"),
+                       {"判断": {"a": {"状態": "閉じた(答え無し)"}, "b": {"状態": "入れた"}, "c": {}}, "値": {}, "記録": []})
+    return deck_knobs.closed_ids(folder) == {"a", "b"}
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     tmp = tempfile.mkdtemp()
@@ -142,6 +151,26 @@ def main() -> None:
         check("戻しますかの答え(一覧から消えた後でも)に PC が処理する印", mark in blocks.get("undo-p-old", ""))
         check("ふつうの答えには印を付けない", "q-plain" in blocks and mark not in blocks["q-plain"])
 
+        # 2b. 総点検(12/9):時計の遅い端末の「変える」も取る・同じキーの 2 行は合わせる・読めない行は写さない
+        publish.write_json(publish.ANSWERS_PATH, [{"id": "q1", "choice": "はい", "at": "2026-12-09T07:00", "read": True}])
+        publish.write_json(publish.CALENDAR_PATH, {"2026-12-18": "休み"})
+        fake = FakeSheets([
+            ["answers", json.dumps([{"id": "q1", "choice": "いいえ", "at": "2026-12-09T06:00"}], ensure_ascii=False)],
+            ["answers", json.dumps([{"id": "q3", "choice": "はい", "at": "2026-12-09T08:00"}], ensure_ascii=False)],
+            ["calendar", "{壊れた"],
+        ], tabs=("_Coach",))
+        n, c = publish.pull(publish.CoachTab(fake, "SID"))
+        got = {a["id"]: a for a in publish.read_json(publish.ANSWERS_PATH, [])}
+        check("時刻が古くても中身が違えばシートの答えを取る", got["q1"]["choice"] == "いいえ" and got["q1"]["read"] is False)
+        check("同じキーの 2 行目の答えも取る", "q3" in got and n == 2)
+        check("読めない calendar は手元を消さない", publish.read_json(publish.CALENDAR_PATH, {}) == {"2026-12-18": "休み"} and c == 1)
+        fake = FakeSheets([["answers", "{壊れた"]], tabs=("_Coach",))
+        publish.pull(publish.CoachTab(fake, "SID"))
+        check("読めない answers は手元を消さない", len(publish.read_json(publish.ANSWERS_PATH, [])) == 2)
+        check("帳面で処理し終えた判断(閉じた以外の状態も)を閉じた扱い", _closed_ids_check(tmp))
+        check("判断の数の行を見分ける", board.is_decision_line("判断 2 件が待っています(…)")
+              and board.is_decision_line("判断の一覧が読めません(…)") and not board.is_decision_line("判断力の練習"))
+
         # 5. board:カレンダーの重ね
         publish.write_json(publish.CALENDAR_PATH, {"2026-12-16": "休み", "2026-12-17": "短い日", "2026-12-15": "前倒し",
                                                    "2026-12-21": "知らない種類"})
@@ -210,13 +239,19 @@ def main() -> None:
             {"id": "story-W51-v1", "pc": True, "asked_at": old},
             {"id": "story-W51-old-note", "asked_at": old, "closes_after_days": 14},
             {"id": "story-W51-new-note", "asked_at": new, "closes_after_days": 14},
-            {"id": "story-W51-answered-note", "asked_at": old, "closes_after_days": 14}])
+            {"id": "story-W51-answered-note", "asked_at": old, "closes_after_days": 14},
+            {"id": "story-W51-read-note", "asked_at": old, "closes_after_days": 14},
+            {"id": "story-W51-pc-old", "pc": True, "asked_at": old, "closes_after_days": 14}])
         publish.write_json(os.path.join(folder, "decisions_report.json"), [{"id": "report-1"}])
-        publish.write_json(publish.ANSWERS_PATH, [{"id": "story-W51-answered-note", "choice": "わかりました"}])
+        publish.write_json(publish.ANSWERS_PATH, [{"id": "story-W51-answered-note", "choice": "わかりました"},
+                                                  {"id": "story-W51-read-note", "choice": "わかりました", "read": True},
+                                                  {"id": "story-W51-pc-old", "choice": "入れる"}])
         ids = [d["id"] for d in publish.all_decisions()]
         check("物語・週の報告の別のファイルも合わせて読む",
               ids == ["q-claude", "story-W51-v1", "story-W51-new-note", "story-W51-answered-note", "report-1"])
         check("答えの無い古い知らせ(14 日を過ぎた)は出さない・答えた物は残す", "story-W51-old-note" not in ids)
+        check("期限を過ぎて Claude が読み終えた物・PC の答えは出さない",
+              "story-W51-read-note" not in ids and "story-W51-pc-old" not in ids)
         check("物語の判断(pc)は PC が使う答えの印", publish.is_pc_answer({"pc": True}, "story-W51-v1")
               and not publish.is_pc_answer({}, "q-claude"))
         import story_make
@@ -224,6 +259,14 @@ def main() -> None:
         for n in ("decisions_story.json", "decisions_report.json"):
             os.remove(os.path.join(folder, n))
         publish.write_json(publish.ANSWERS_PATH, [])
+
+        # 6d. 済んだ判断を閉じる(2026-12-09 のユーザーの決め):Claude の一覧からだけ外す
+        publish.write_json(publish.DECISIONS_PATH, [{"id": "c1"}, {"id": "c2"}])
+        done, other = publish.close_decisions(["c1", "story-x"])
+        check("閉じるは Claude の一覧からだけ・ほかの持ち主の id は触らない",
+              done == ["c1"] and other == ["story-x"] and publish.read_json(publish.DECISIONS_PATH, []) == [{"id": "c2"}])
+        week = publish.plain_week()
+        check("week は表そのままの曜日の分・日付の分", set(week) == {"曜日の分", "日付の分"} and bool(week["曜日の分"]))
 
         # 7. push の中身:看板の記録が今日の時だけ today・published_at(見直しの一覧 8)・report・status
         check("PC の持ち物に report と status", "report" in publish.PC_KEYS and "status" in publish.PC_KEYS
@@ -269,7 +312,7 @@ def main() -> None:
             vv = publish.push_values(None, day)
             publish.CoachTab(fake, "SID").write(vv)
             check("失敗の日にシートへ書く行に today・published_at が無い",
-                  {r[0] for r in fake.rows} == {"decisions", "roadmap", "kinds", "report", "status"})
+                  {r[0] for r in fake.rows} == {"decisions", "roadmap", "kinds", "report", "status", "week"})
         finally:
             publish.today_from_col = saved_card
     finally:

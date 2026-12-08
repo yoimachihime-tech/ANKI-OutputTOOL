@@ -916,6 +916,9 @@ def main() -> None:
             if not args.apply:
                 common.log("下見だけです。新しいノートはありません(前からある物だけ)")
                 return
+            # 前の晩に入れたのに送れなかった物(音声・カード)があれば、ここで送ってから印を書く(2026-12-09 の総点検)
+            common.sync_media(col, auth)
+            col, _ = common.sync(col, auth)
             mark_done(entries, per_row, state, sheet, cfg)
             return
         final = raw
@@ -962,8 +965,16 @@ def main() -> None:
 
         # 4. 送る → 送れた後に印
         # 音声を先に送る(見直し 26。カードだけ先に届くと、iPhone が音声の無いカードを先に出しうる。import_apkg と同じ順)
-        common.sync_media(col, auth)
-        col, _ = common.sync(col, auth)
+        try:
+            common.sync_media(col, auth)
+            col, _ = common.sync(col, auth)
+        except BaseException as e:
+            # ほかの台本と同じく、送れなければ書く前の写しへ戻す(印も書かない = 次の晩に作り直す。2026-12-09 の総点検)
+            col.close(downgrade=False)
+            import tidy_cards
+            tidy_cards.restore(dst)
+            col = common.open_col()
+            raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない・印なし): {e!r}")
         pending = col.db.scalar("select count() from cards where usn = -1") + col.db.scalar("select count() from notes where usn = -1")
         if pending:
             raise common.CoachStop(f"送っていない行が {pending} 残った")

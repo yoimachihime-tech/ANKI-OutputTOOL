@@ -3,8 +3,10 @@
 - 週の報告 = 土曜の朝に、その前の 7 日(土〜金)をまとめる。学習の予定の日は plan_rules.json の目安の分で決め、
   目安の分が 0 の日に答えた分は「おまけ」(曜日の名前で場合分けしない)。連続の日数・×は出さない。
 - 2 週の提案 = 表 report_rules.json の「量の決め方」の行を上から見て、最初に当たった 1 つだけ(つまみは 1 つ)。
+  誰が =「自動(表示だけ)」の行は提案にせず、毎朝見て予定カードに出す(2026-12-09 の総点検)。
 - 数えは count_days.count の 1 本だけ(board.Days に入れて week / planned_min / kinds_of を使い回す)。
-- Anki には何も書かない。今の回は写し(--col)だけで回す(本物・同期・シートへは、DESIGN のつなぐ案で後から)。
+- Anki には何も書かない。夜と朝の組では board が board_lines を呼んで予定カードと _Coach の report へつなぐ。
+  手で回す時は写し(--col)だけ。
 
 --col 写し --week-of 日付 で、画面と %LOCALAPPDATA%\\AnkiCoach\\report_YYYY-MM-DD.txt(報告の日)へ。
 --propose-on 日付 で、その朝の提案の 1 行と、表の行ごとの 当たり・外れ・わからない を出す。
@@ -266,9 +268,23 @@ def evaluate(rr: dict, f: dict) -> list:
     return [(rule, judge(rule, f)) for rule in rr["決まり"]]
 
 
+DISPLAY_ONLY = "自動(表示だけ)"
+
+
+def is_display_only(rule: dict) -> bool:
+    """毎朝その日の予定に出すだけの行(2 週の提案・判断にしない。2026-12-09 の総点検で、提案の朝だけ見て
+    判断にしていた = 当たった日に出ず、ほかの行の提案もふさいでいたのを分けた)"""
+    return str(rule.get("誰が", "")).startswith(DISPLAY_ONLY)
+
+
 def pick(rr: dict, f: dict):
-    """上から見て最初に当たった 1 行(無ければ None)"""
-    return next((rule for rule, hit in evaluate(rr, f) if hit), None)
+    """上から見て最初に当たった 1 行(無ければ None)。毎朝の表示だけの行は除く"""
+    return next((rule for rule, hit in evaluate(rr, f) if hit and not is_display_only(rule)), None)
+
+
+def display_lines(rr: dict, f: dict) -> list:
+    """今朝の数で当たった「表示だけ」の行の文(予定カードの下の段へ)"""
+    return [proposal_what(rule, f) for rule, hit in evaluate(rr, f) if hit and is_display_only(rule)]
 
 
 def proposal_text(rr: dict, f: dict) -> str:
@@ -396,6 +412,18 @@ def story_ratio(col, days, s: list):
     return 100.0 * hard / n if n else None
 
 
+def leftover_now(state_path: str = None):
+    """やり残しの話の数 = 一番新しく入れた週の leftover_eps(story_put が入れる時に、前の週までの話で行 01 に
+    新規が残っている数を書く)。まだ一度も入れていなければ None(=「わからない」)。2026-12-09 の総点検で、
+    いつも None だったのを story_state.json から読む形に"""
+    import publish
+    import story_make
+    weeks = publish.read_json(state_path or story_make.STATE_PATH, {}).get("weeks") or {}
+    put = [(w.get("put_at", ""), w.get("leftover_eps")) for w in weeks.values()
+           if isinstance(w, dict) and w.get("put_at") and isinstance(w.get("leftover_eps"), int)]
+    return max(put)[1] if put else None
+
+
 def weekly_report(col, report_day: dt.date, until: dt.date, rr: dict, plan_rules: dict, state_path: str):
     """(報告の文, 数)。Anki には書かない"""
     days = days_from_col(col, report_day - dt.timedelta(days=1), WEEK_SPAN, plan_rules)
@@ -413,7 +441,8 @@ def proposal_report(col, today: dt.date, rr: dict, plan_rules: dict) -> tuple:
     """(提案の 1 行, 今日が提案の朝か, 行ごとの答え, 数)"""
     days = days_from_col(col, today - dt.timedelta(days=1), PROPOSAL_SPAN, plan_rules)
     s = study_days(days, today, rr["見る学習の日"])
-    f = facts(days, today, rr, backlog=backlog_now(col, rr), story_ratio=story_ratio(col, days, s), leftover=None)
+    f = facts(days, today, rr, backlog=backlog_now(col, rr), story_ratio=story_ratio(col, days, s),
+              leftover=leftover_now())
     return proposal_text(rr, f), is_proposal_morning(days, today, rr), evaluate(rr, f), f
 
 
@@ -505,7 +534,9 @@ def proposal_decision(rr: dict, rule: dict, f: dict, today: dt.date) -> dict:
            "asked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
            "question": "2 週の提案:" + proposal_what(rule, f),
            "detail": f"{text}。この行は PC が量の設定を書きません。答えは次の会話で Claude が読みます。",
-           "choices": choices_for(rr, rule["誰が"]), "allow_note": True}
+           "choices": choices_for(rr, rule["誰が"]), "allow_note": True,
+           # Claude が読む提案は、答えが無いか Claude が読み終えたら 14 日で一覧から外す(publish.all_decisions。2026-12-09 の総点検)
+           "closes_after_days": 14}
     try:  # S7:表 deck_limits.json のつまみに当たる行は、答えで PC が次の朝に書く(deck_knobs.py)
         import deck_knobs
         knob = deck_knobs.knob_for_rule(rr, rule, f, today)
@@ -549,7 +580,7 @@ def maybe_proposal_morning(rr: dict, today: dt.date) -> bool:
 
 def board_lines(col, today: dt.date, *, save: bool, data_dir: str = None, decisions_path: str = None,
                 state_path: str = None) -> list:
-    """予定カードの下の段に足す行(報告の朝・提案の朝だけ)。save = 本物の --apply(ファイルと判断を書く)。
+    """予定カードの下の段に足す行(報告の朝・提案の朝・毎朝の「表示だけ」の決まり)。save = 本物の --apply(ファイルと判断を書く)。
     思わぬ誤りでも board を止めない(1 行で知らせて記録に残す)"""
     data_dir = data_dir or common.DATA_DIR
     # 週の報告の判断は持ち主の別のファイル(Claude の decisions.json と書く時に重ならない。2026-12-08 の完了の点検)
@@ -571,6 +602,15 @@ def board_lines(col, today: dt.date, *, save: bool, data_dir: str = None, decisi
             import traceback
             common.log("週の報告が作れませんでした:\n" + traceback.format_exc())
             out.append(REPORT_FAIL_LINE)
+    if col is not None and any(is_display_only(r) for r in rr["決まり"]):  # col が無い = 偽物で回す試験
+        try:
+            days = days_from_col(col, today - dt.timedelta(days=1), PROPOSAL_SPAN, plan_rules)
+            s_days = study_days(days, today, rr["見る学習の日"])
+            out += display_lines(rr, facts(days, today, rr, backlog=backlog_now(col, rr),
+                                           story_ratio=story_ratio(col, days, s_days), leftover=leftover_now()))
+        except Exception:  # noqa: BLE001
+            import traceback
+            common.log("今朝の表示の決まりが見られませんでした:\n" + traceback.format_exc())
     if maybe_proposal_morning(rr, today):
         try:
             line, due, _rows, f = proposal_report(col, today, rr, plan_rules)

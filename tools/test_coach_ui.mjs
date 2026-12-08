@@ -80,6 +80,7 @@ const writes = []; // {method, range, keys:[...]}(節ごとに空にする)
 const allWrites = []; // 全体の記録(空にしない)
 let addSheetTitles = [];
 let failNextCoachRead401 = false;
+let failNextRefreshInvalidGrant = false;
 let refreshCalls = 0;
 // Worker の /appconfig
 let appConfigCalls = 0;
@@ -110,12 +111,15 @@ function freshPcRows({ publishedAt = new Date().toISOString() } = {}) {
       { name: '前倒し', minutes: null, mark: '前' },
     ])],
     ['published_at', JSON.stringify(publishedAt)],
+    ['report', JSON.stringify({ day: '2026-12-05', heading: '週の報告 11/29〜12/5', stats: [{ label: '今週', value: '5/5 日' }], lines: [] })],
+    ['status', JSON.stringify({ ok: true, day: '2026-12-09', message: '', at: publishedAt })],
     // 別の端末が先に答えた分(d2)
     ['answers', JSON.stringify([{ id: 'd2', choice: '下げる', note: '', at: hoursAgo(3) }])],
   ];
 }
 
-const PC_KEYS = ['today', 'decisions', 'roadmap', 'kinds', 'published_at'];
+// coach/publish.py の PC_KEYS・docs/lib/coach.js の COACH_PC_KEYS と同じ 8 つ(2026-12-09 の総点検で week を足した)
+const PC_KEYS = ['today', 'decisions', 'roadmap', 'kinds', 'published_at', 'report', 'status', 'week'];
 
 /** そのキーの最初の行の B 列。 */
 function coachRaw(key) {
@@ -196,6 +200,10 @@ async function fakeFetch(url, init = {}) {
   if (u.startsWith(WORKER)) {
     if (u.endsWith('/refresh')) {
       refreshCalls += 1;
+      if (failNextRefreshInvalidGrant) {
+        failNextRefreshInvalidGrant = false;
+        return jsonRes({ error: 'invalid_grant', detail: 'Token has been expired or revoked.' }, 400);
+      }
       return jsonRes({ access_token: `ya29.coach-${refreshCalls}`, expires_in: 3600 });
     }
     if (u.endsWith('/token')) {
@@ -482,7 +490,9 @@ check(JSON.stringify(coachRows.filter((r) => PC_KEYS.includes(r[0]))) === pcBefo
 // ---------------------------------------------------------------------------
 section('PC の行へ書くリクエストが 0 件');
 const allKeys = coachRows.map((r) => r[0]);
-check(PC_KEYS.every((k) => allKeys.filter((x) => x === k).length === 1), 'PC の行は 1 つずつのまま(増えていない)', JSON.stringify(allKeys));
+// 増えていない = どの PC の鍵も 1 つ以下(week は PC がまだ書いていない形の偽のシートなので 0 でよい)
+check(PC_KEYS.every((k) => allKeys.filter((x) => x === k).length <= 1)
+  && PC_KEYS.filter((k) => k !== 'week').every((k) => allKeys.includes(k)), 'PC の行は 1 つずつのまま(増えていない)', JSON.stringify(allKeys));
 check(allWrites.length >= 4, '書き込みは記録できている', String(allWrites.length));
 check(pcWriteCount() === 0, 'PC の行(today・decisions・roadmap・kinds・published_at)へ書いたリクエスト 0 件', String(pcWriteCount()));
 
@@ -556,6 +566,93 @@ coachRows = freshPcRows({ publishedAt: new Date(Date.now() - 40 * 3600 * 1000).t
 $('coach-reload').click();
 await waitFor(() => $('coach-published').textContent.includes('止まっている'));
 check($('coach-published').textContent.includes('PC が止まっているかもしれません'), '古い published_at なら「PC が止まっているかもしれません」');
+
+// ---------------------------------------------------------------------------
+section('週の報告と看板の状態(2026-12-09 の総点検)— report を出す・看板が作れない日は status の文を先に出す');
+coachRows = freshPcRows().filter(([k]) => k !== 'report' && k !== 'status');
+coachRows.push(['report', JSON.stringify({
+  day: '2026-12-19', heading: '週の報告 12/13〜12/19',
+  stats: [{ label: '今週', value: '4/5 日' }, { label: '覚えたカード', value: '12 枚' }],
+  rows: { head: ['行', '枚', '分'], body: [['01', 10, 12.5], ['03', 40, 30]] },
+  lines: ['来週もこのままで大丈夫です', '<b>文字のまま</b>'],
+})]);
+coachRows.push(['status', JSON.stringify({ ok: false, day: '2026-12-09', message: '看板が作れませんでした(試し)', at: new Date().toISOString() })]);
+// 偽のシートの既定にも report があるので、描き直しを待つ目印は新しい見出し
+$('coach-report').replaceChildren();
+$('coach-reload').click();
+await waitFor(() => $('coach-report').textContent.includes('週の報告 12/13〜12/19'));
+const rep = $('coach-report').textContent;
+check(rep.includes('週の報告 12/13〜12/19') && rep.includes('今週:4/5 日') && rep.includes('覚えたカード:12 枚'),
+  '週の報告の見出しと数が出る', rep.slice(0, 120));
+check($('coach-report').querySelectorAll('tr').length === 3, '行ごとの表(見出し + 2 行)が出る');
+check(rep.includes('<b>文字のまま</b>') && !$('coach-report').querySelector('b'), '報告の文はタグを文字のまま出す');
+check($('coach-today').textContent.includes('看板が作れませんでした(試し)'), '看板が作れない日は status の文を ① の先に出す',
+  $('coach-today').textContent.slice(0, 80));
+check($('coach-today').textContent.includes('下は前に作った予定です'), '前の予定だと断ってから出す');
+
+section('判断だけある時(入れた日の夜・看板がまだ無い)— 画面を出して判断を見せる');
+coachRows = freshPcRows().filter(([k]) => k === 'decisions');
+coachRows.push(['status', JSON.stringify({ ok: false, day: '2026-12-09', message: '看板はまだ一度も作っていません(初回は次の朝 4:30 の回です)', at: new Date().toISOString() })]);
+$('coach-reload').click();
+await waitFor(() => isShown($('coach-body')) || isShown($('coach-empty')));
+await sleep(50);
+check(isShown($('coach-body')) && !isShown($('coach-empty')), 'today・published_at が無くても、判断と status があれば画面を出す');
+check(Boolean(decisionEl('d1')), '判断(d1)が出る');
+check($('coach-today').textContent.includes('看板はまだ一度も作っていません'), '「看板はまだ一度も作っていません」を出す');
+check(!isShown($('coach-report-section')), '報告が無ければ報告の欄は隠す');
+
+section('曜日の休み(総点検の N7)— PC の week(plan_rules.json の曜日の分・日付の分)の 0 分の日を「休」で出す');
+{
+  const dow = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
+  const ahead = [...Array(14).keys()].map((n) => dayPlus(n + 1));
+  const sat = ahead.find((k) => dow(k) === 6);
+  const sun = ahead.find((k) => dow(k) === 0);
+  const wed = ahead.find((k) => dow(k) === 3 && k !== D2);
+  const satNext = ahead.filter((k) => dow(k) === 6)[1];
+  const restMark = (key) => dayBtn(key)?.classList.contains('coach-rest') && dayBtn(key).textContent.includes('休');
+  // week が無い(PC がまだ書いていない)= 今まで通り、押した日だけ
+  coachRows = freshPcRows();
+  $('coach-reload').click();
+  await waitFor(() => Boolean(dayBtn(sat)));
+  await sleep(30);
+  check(!restMark(sat) && !restMark(sun), 'week が無ければ土日にも印を出さない(今まで通り)');
+  coachRows.push(['week', JSON.stringify({
+    曜日の分: { 月: 80, 火: 80, 水: 80, 木: 80, 金: 80, 土: 0, 日: 0 },
+    日付の分: { [wed]: 0, [satNext]: 80 },
+  })]);
+  coachRows.push(['calendar', JSON.stringify({ [sun]: '短い日' })]);
+  $('coach-calendar').replaceChildren();
+  $('coach-reload').click();
+  await waitFor(() => Boolean(dayBtn(sat)));
+  await sleep(30);
+  check(restMark(sat), '曜日の分が 0 の土曜は「休」(coach-rest)', dayBtn(sat)?.outerHTML.slice(0, 160));
+  check(restMark(wed), '日付の分で 0 にした平日も「休」', wed);
+  check(!restMark(satNext), '日付の分で 80 にした土曜は「休」にしない(日付の分が先)', satNext);
+  check(!restMark(sun) && dayBtn(sun).classList.contains('marked') && dayBtn(sun).textContent.includes('短'),
+    'Web で押した日(短い日)は押した種類を出す(曜日の休みより先)');
+  const weekday = ahead.find((k) => dow(k) >= 1 && dow(k) <= 5 && k !== wed && k !== D2);
+  check(!restMark(weekday), '80 分の平日は「休」にしない', weekday);
+}
+
+section('ログインの期限切れ(invalid_grant)— 読み込みで失効したら、予定の画面にログインのボタンを出し直す');
+coachRows = freshPcRows();
+await reloadCoach();
+check(!isShown($('coach-signin-card')), '前はログイン済み(案内は隠れている)');
+failNextCoachRead401 = true;
+failNextRefreshInvalidGrant = true;
+$('coach-reload').click();
+await waitFor(() => $('coach-status').textContent.includes('有効期限'));
+check(isShown($('coach-signin-card')) && isShown($('coach-signin')), 'invalid_grant の後に「Googleにログイン」のボタンが出る');
+check(!localStorage.getItem('anki_tool_google_refresh_token'), '保存済みのトークンは捨てられている');
+// 次の節のために、ログインし直した形へ戻す
+localStorage.setItem('anki_tool_google_refresh_token', 'refresh-fake');
+await reloadCoach();
+check(!isShown($('coach-signin-card')), 'ログインし直して読めたら、案内はまた隠れる');
+
+section('答えた後の知らせ — PC が使う判断(pc・knob・undo)は「次の朝の PC の回」と言う');
+const { isPcDecision } = await import(new URL('../docs/lib/coach.js?v=20261209a', import.meta.url));
+check(isPcDecision({ id: 'story-W51-v1', pc: true }) && isPcDecision({ id: 'p', knob: '03 の新規' })
+  && isPcDecision({ id: 'undo-p' }) && !isPcDecision({ id: 'q1' }), 'PC が使う判断の見分け(publish.is_pc_answer と同じ)');
 
 // ---------------------------------------------------------------------------
 section('ログアウト — 案内に戻る');

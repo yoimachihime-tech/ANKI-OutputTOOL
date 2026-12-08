@@ -223,8 +223,10 @@ def main(argv=None) -> None:
                 col.close(downgrade=False)
                 col = restore_to(dst)
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+            # 専用のプリセット(own_preset)も送る物に入る = deck_config も数える(2026-12-09 の総点検)
             pending = col.db.scalar("select (select count() from decks where usn = -1)"
-                                    " + (select count() from cards where usn = -1)")
+                                    " + (select count() from cards where usn = -1)"
+                                    " + (select count() from deck_config where usn = -1)")
             if pending:
                 raise common.CoachStop(f"送っていないデッキ・カードが {pending} 個残った(1 回目の同期は済み)")
             if plan(col) is not None:

@@ -28,6 +28,28 @@ def row_of(deck_name: str) -> str:
     return head if head.isdigit() and top[2:3] == " " else "その他"
 
 
+MOVES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "row_moves.json")
+
+
+def load_moves(path: str = None) -> list:
+    """デッキを別の行へ移した記録(row_moves.json の「付け替え」)。無い・壊れている時は空(数えは今の行のまま)"""
+    try:
+        with open(path or MOVES_PATH, encoding="utf-8") as f:
+            return [m for m in json.load(f).get("付け替え", []) if isinstance(m, dict)]
+    except (OSError, ValueError):
+        return []
+
+
+def row_on(deck_name: str, day: str, moves: list) -> str:
+    """その日の行。移した日より前の答えは前の行(習熟用を 03 から 02 へ移した日より前は 03。2026-12-09 の総点検)"""
+    r = row_of(deck_name)
+    parts = deck_name.split("::")[1:]
+    for m in moves:
+        if r == m.get("今の行") and m.get("下のデッキ") in parts and day < str(m.get("移した日", "")):
+            return m.get("前の行", r)
+    return r
+
+
 def count(col, today: dt.date | None = None, span: int | None = None) -> dict:
     """today までの span 日(既定 DAYS)を数える。span は呼ぶ時に読む(試しで DAYS を差し替えても効くように)"""
     if span is None:
@@ -38,6 +60,7 @@ def count(col, today: dt.date | None = None, span: int | None = None) -> dict:
         today = (now - dt.timedelta(hours=rollover)).date()
     start = dt.datetime.combine(today - dt.timedelta(days=span - 1), dt.time(rollover))
     names = {d.id: d.name for d in col.decks.all_names_and_ids()}
+    moves = load_moves()
     days = {(today - dt.timedelta(days=i)).isoformat(): collections.defaultdict(lambda: [0, 0])
             for i in range(span)}
     rows = col.db.all(
@@ -49,7 +72,7 @@ def count(col, today: dt.date | None = None, span: int | None = None) -> dict:
         key = t.date().isoformat()
         if key not in days:
             continue
-        r = row_of(names.get(odid or did, ""))
+        r = row_on(names.get(odid or did, ""), key, moves)
         days[key][r][0] += 1
         days[key][r][1] += ms
     out = []
@@ -58,7 +81,8 @@ def count(col, today: dt.date | None = None, span: int | None = None) -> dict:
         answered = sum(v["枚"] for r, v in per.items() if r != "00")
         out.append({"日": key, "曜": "月火水木金土日"[dt.date.fromisoformat(key).weekday()],
                     "学習": answered > 0, "枚": answered,
-                    "分": round(sum(v["分"] for v in per.values()), 1), "行": per})
+                    # 分も 00(予定カード)を入れない = 「学習」「枚」と同じ数え方(2026-12-09 の総点検)
+                    "分": round(sum(v["分"] for r, v in per.items() if r != "00"), 1), "行": per})
     return {"作った時刻": now.isoformat(timespec="seconds"), "切り替え時": rollover, "日": out}
 
 

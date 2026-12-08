@@ -701,6 +701,7 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .coach-calendar button.today { outline: 2px solid var(--accent); }
 .coach-calendar button.marked { background: var(--warn-bg); font-weight: 700; }
 .coach-calendar .coach-mark { font-size: .8rem; }
+.coach-calendar button.coach-rest { color: var(--sub); }
 .coach-calendar .coach-out { visibility: hidden; }
 .coach-roadmap { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .coach-roadmap th, .coach-roadmap td { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; }

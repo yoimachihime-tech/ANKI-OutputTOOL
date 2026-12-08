@@ -51,9 +51,9 @@
 // 同期データの分割保存(2026-08-05)。1キーの値が1セルの上限(50,000文字)を
 // 超えても書けるよう、B列以降へチャンクに分けて並べる。定数と分割・連結の
 // 処理そのものは sync.js が持つ(このファイルは Sheets API との入出力だけを担う)。
-import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261208d';
+import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261209a';
 // 「予定と判断」の画面の受け渡し(_Coach)で、Web が書いてよいキー(2026-12-08)。
-import { COACH_WEB_KEYS, mergeCoachRaws } from './coach.js?v=20261208d';
+import { COACH_WEB_KEYS, mergeCoachRaws } from './coach.js?v=20261209a';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
@@ -1092,8 +1092,10 @@ export async function writeSyncState({ spreadsheetId, accessToken: token, state 
 // PC(coach/publish.py。サービスアカウント)と Web がやり取りする隠しタブ。
 // A 列 = キー、B 列 = JSON(1 キー 1 セル。PC 側は A:B しか読まないので、
 // _AppSync のような B 列以降への分割はしない = 1 セルに入らなければ書かずに止める)。
-// 欄の持ち主は 1 つ(lib/coach.js の COACH_PC_KEYS / COACH_WEB_KEYS):
-// **Web は answers・calendar の行だけを書き、PC の行(today など)には決して書かない**。
+// 欄の持ち主は 1 つ(lib/coach.js の COACH_PC_KEYS / COACH_WEB_KEYS。coach/publish.py の PC_KEYS と同じ):
+//   PC が書く  : today / decisions / roadmap / kinds / published_at / report / status / week の 8 つ
+//   Web が書く : answers / calendar
+// **Web は answers・calendar の行だけを書き、PC の行には決して書かない**。
 // 読む時は A 列のキーで引く(行の位置で読まない)。
 
 /** 受け渡し用の隠しタブのシート名。 */

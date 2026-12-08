@@ -127,7 +127,9 @@ def verify(col, before_counts, created: int) -> None:
     after = counts(col)
     names = {d.name for d in col.decks.all_names_and_ids()}
     problems = []
-    missing = [n for n in PARENT_DECKS if n not in names]
+    # plan と同じく行の番号で見る(00 は看板で名前が毎朝変わる = 名前で見ると 00 が無い扱いになる。2026-12-09 の総点検)
+    heads = {n.split("::")[0][:3] for n in names if "::" not in n}
+    missing = [n for n in PARENT_DECKS if n not in names and n[:3] not in heads]
     if missing:
         problems.append(f"見つからないデッキ: {missing}")
     if after["デッキ"] != before_counts["デッキ"] + created:

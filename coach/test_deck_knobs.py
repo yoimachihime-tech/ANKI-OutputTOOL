@@ -169,7 +169,8 @@ def main():
     tot1, mods1, tree1, lim1 = snap(p)
     print("   今日の新規(前):", tree0)
     print("   今日の新規(後):", tree1)
-    ok("1. 04 のデッキごとの上限を外した(前は 0 が {} 個)".format(lim0.count(0)), lim0.count(0) > 0 and set(lim1) == {None})
+    # 前の形は本物しだい(12/9 の朝の回で本物はもう外れた)= 後が全部外れていることだけを見る
+    ok("1. 04 のデッキごとの上限を外した(前は 0 が {} 個)".format(lim0.count(0)), bool(lim1) and set(lim1) == {None})
     ok("1. 04 の今日の新規が 0 より多い", tree1.get("04", 0) > 0, str(tree1.get("04")))
     ok("1. カード・ノート・記録・デッキの数・scm・col.usn は同じ", tot1 == tot0, f"{tot0} → {tot1}")
     last = found["休みの前の日"]

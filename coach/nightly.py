@@ -48,7 +48,7 @@ SETS = {
 def main() -> int:
     which = "朝" if sys.argv[1:] == ["morning"] else "夜"
     if sys.argv[1:] not in ([], ["morning"]):
-        common.log(f"夜の仕事: 知らない引数 {sys.argv[1:]}(morning だけ)")
+        common.log(f"夜と朝の仕事: 知らない引数 {sys.argv[1:]}(使えるのは 引数なし = 夜 と morning = 朝 だけ)")
         return 2
     lock = take_lock(which)
     if lock is None:

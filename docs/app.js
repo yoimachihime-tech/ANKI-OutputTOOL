@@ -28,22 +28,22 @@ import {
 // 2026-10-05: lib/tts.js も Gemini TTS のために gemini.js を import するように
 // なった。**tts.js 側の `?v=` と必ず同じ値にすること**(URLが違うと同じ
 // モジュールが2つ読み込まれる)。
-} from './lib/gemini.js?v=20261208d';
+} from './lib/gemini.js?v=20261209a';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21: 一括出力タブのために buildApkg を複数種別対応にしたため、
 // 古い apkg.js が使われると groups 指定が無視されてしまう)。
 // apkg.js は app.js からしか import されていない。
-import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261208d';
+import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261209a';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-20: 習熟用のフィールド構成をv2へ変えた際、ここが無かったために
 // ブラウザが古い lib/shuujuku.js を読み続け、旧Num/Content形式のカードが
 // 出力され続けた)。shuujuku.js は app.js からしか import されていない。
 import {
   buildFieldsReadyItem, buildFieldsReadyItems, getNextNum, advanceNextNum,
-} from './lib/shuujuku.js?v=20261208d';
+} from './lib/shuujuku.js?v=20261209a';
 import {
   getNextDue, setNextDue, advanceNextDue, DUE_COUNTER_KEYS,
-} from './lib/dueCounter.js?v=20261208d';
+} from './lib/dueCounter.js?v=20261209a';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21に付けた。読み上げテキストの組み立てを変えたため、古い tts.js を
 //  掴んだままだと「Ex1.」等が読み上げに残り続ける。tts.js を import している
@@ -54,7 +54,7 @@ import {
   listCloudVoices, PREBUILT_VOICES, prebuiltVoiceLabel, chirp3VoiceName, languageCodeFromVoiceName,
   GEMINI_TTS_MODELS, DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, DEFAULT_CLOUD_VOICE,
   geminiTtsSupportsStyle, TTS_ENGINE_GEMINI, TTS_ENGINE_CLOUD, DEFAULT_TEST_TEXT,
-} from './lib/tts.js?v=20261208d';
+} from './lib/tts.js?v=20261209a';
 import {
   getAccessToken, clearAccessToken, signOut, isSignedIn,
   beginAuthCodeFlow, completeAuthCodeFlowIfReturning,
@@ -64,23 +64,23 @@ import {
 // 更新しないため、これが無いとブラウザが古い lib/sheets.js を使い続ける。
 // **他から import されていないモジュールにだけ付けること**——同じモジュールを
 // 別々のURLで読むと実体が2つでき、ここでは accessToken などの状態が二重になる。
-} from './lib/sheets.js?v=20261208d';
-import * as dailyconv from './lib/dailyconv.js?v=20261208d';
+} from './lib/sheets.js?v=20261209a';
+import * as dailyconv from './lib/dailyconv.js?v=20261209a';
 import {
   getAllUsage, getUsage, usageSummary, clearCounts, clearLearnedLimits,
-} from './lib/quota.js?v=20261208d';
+} from './lib/quota.js?v=20261209a';
 import {
   newSyncId, ensureItemIds, mergeStock, capacityPercent, parseIdArray,
   exceedsSyncLimit, SYNC_VALUE_LIMIT, CAPACITY_WARN_PERCENT, pruneTombstoneIds,
   isUnreadableJsonArray,
-} from './lib/sync.js?v=20261208d';
+} from './lib/sync.js?v=20261209a';
 // 「予定と判断」の画面(2026-12-08追加)。coach.js は lib/sheets.js からも
 // import されるので、**そちらの `?v=` と必ず同じ値にすること**。
 import {
-  parseCoachState, hasPcData, parseAnswers, parseCalendar, setAnswer, applyCalendarChange,
+  parseCoachState, hasPcData, isPcDecision, parseAnswers, parseCalendar, setAnswer, applyCalendarChange,
   pruneAnswers, pruneCalendar,
-  coachToday, calendarDays, shortDate, formatAt, isStale, kindLabel,
-} from './lib/coach.js?v=20261208d';
+  coachToday, calendarDays, shortDate, formatAt, isStale, kindLabel, plannedMinutes,
+} from './lib/coach.js?v=20261209a';
 
 /**
  * いまの画面が「ツール」(カードを作るタブ)か(2026-12-08追加)。
@@ -458,7 +458,10 @@ async function init() {
   updateGoogleAuthStatus();
   // 予定の画面は、シートの _Coach を読んで描く(await しない = 通信を待つ間も
   // ほかの初期化を止めない)。
-  if (!toolsMode) loadCoachView();
+  if (!toolsMode) {
+    loadCoachView();
+    watchCoachReturn();
+  }
 
   try {
     await loadSharedFiles();
@@ -5541,6 +5544,9 @@ function showCoachError(statusEl, prefix, e) {
   if (e instanceof SheetsAuthError) {
     clearAccessToken();
     updateGoogleAuthStatus();
+    // invalid_grant(7 日で失効など)の後は保存済みトークンも消えている = 案内のボタンを出し直す
+    // (2026-12-09 の総点検。前は読み込みの後に隠したままで、押す所が見つからなかった)。
+    if (!isSignedIn({ workerUrl: sheetsConfig().workerUrl })) $('coach-signin-card').hidden = false;
   }
 }
 
@@ -5565,6 +5571,7 @@ async function loadCoachView({ retry = false } = {}) {
   try {
     const { values } = await readCoachState(access);
     coachState = parseCoachState(values);
+    coachLoadedAt = Date.now();
     hideLoading(status);
     setStatus(status, '');
     renderCoachView();
@@ -5584,6 +5591,7 @@ function renderCoachView() {
   $('coach-empty').hidden = true;
   $('coach-body').hidden = false;
   renderCoachToday();
+  renderCoachReport();
   renderCoachDecisions();
   renderCoachCalendar();
   renderCoachRoadmap();
@@ -5594,6 +5602,13 @@ function renderCoachToday() {
   const box = $('coach-today');
   box.replaceChildren();
   const today = coachState.today;
+  // 今朝の看板が作れなかった・まだ一度も作っていない時は、PC の status の文を先に出す
+  // (シートの today は前の日のまま残るので、何も言わずに出すと古い予定を今日と読んでしまう。2026-12-09 の総点検)
+  const st = coachState.status;
+  if (st && st.ok === false && st.message) {
+    box.append(coachEl('p', 'coach-stale', st.message));
+    if (today) box.append(coachEl('p', 'hint', '下は前に作った予定です。'));
+  }
   if (!today) {
     box.append(coachEl('p', 'hint', '今日の予定はまだありません。'));
     return;
@@ -5688,7 +5703,9 @@ async function onCoachAnswer(decision, choice, note, status) {
     coachEditing.delete(decision.id);
     hideLoading(status);
     renderCoachDecisions();
-    setStatus($('coach-status'), `「${choice}」と答えました。次の PC の回の後に、会話で Claude が読みます。`);
+    setStatus($('coach-status'), isPcDecision(decision)
+      ? `「${choice}」と答えました。次の朝 4:30 の PC の回が、この答えで動きます。`
+      : `「${choice}」と答えました。次の PC の回の後に、会話で Claude が読みます。`);
   } catch (e) {
     hideLoading(status);
     showCoachError(status, '答えを書けませんでした', e);
@@ -5733,6 +5750,11 @@ function renderCoachCalendar() {
       btn.append(coachEl('span', 'coach-mark', kind?.mark || kindName));
       btn.classList.add('marked');
       btn.title = kindName;
+    } else if (plannedMinutes(coachState.week, day.date) === 0) {
+      // PC の表の曜日の休み(土日など)。Web で押した休みと分けて薄く出す(押せば上書きできる)
+      btn.append(coachEl('span', 'coach-mark', '休'));
+      btn.classList.add('coach-rest');
+      btn.title = '休み(PC の表の曜日の分)';
     }
     if (!day.inRange) {
       btn.disabled = true;
@@ -5816,6 +5838,56 @@ function renderCoachRoadmap() {
   });
   table.append(thead, tbody);
   box.append(table);
+}
+
+/**
+ * 週の報告(PC の report。形は coach/DESIGN.md の「S5 のつなぎ」= heading・stats・rows・lines)。
+ * 予定カードの「週の報告ができました(Web ツールの予定の画面で読めます)」の行き先(2026-12-09 の総点検)。
+ */
+function renderCoachReport() {
+  const section = $('coach-report-section');
+  const box = $('coach-report');
+  if (!section || !box) return;
+  box.replaceChildren();
+  const r = coachState.report;
+  section.hidden = !r;
+  if (!r) return;
+  box.append(coachEl('p', 'coach-title', r.heading));
+  const stats = Array.isArray(r.stats) ? r.stats : [];
+  if (stats.length > 0) {
+    const ul = coachEl('ul', 'coach-lines');
+    stats.forEach((s) => ul.append(coachEl('li', '', `${s?.label ?? ''}:${s?.value ?? ''}`)));
+    box.append(ul);
+  }
+  const head = Array.isArray(r.rows?.head) ? r.rows.head : [];
+  const body = Array.isArray(r.rows?.body) ? r.rows.body : [];
+  if (head.length > 0 && body.length > 0) {
+    const table = coachEl('table', 'coach-roadmap');
+    const tr = document.createElement('tr');
+    head.forEach((h) => tr.append(coachEl('th', '', String(h))));
+    table.append(tr);
+    body.forEach((row) => {
+      const r2 = document.createElement('tr');
+      (Array.isArray(row) ? row : []).forEach((c) => r2.append(coachEl('td', '', String(c))));
+      table.append(r2);
+    });
+    box.append(table);
+  }
+  (Array.isArray(r.lines) ? r.lines : []).filter((x) => typeof x === 'string' && x.trim())
+    .forEach((line) => box.append(coachEl('p', 'coach-foot', line)));
+}
+
+/** 開いたままのタブに戻った時、前に読んでから 5 分を越えていれば読み直す(iPhone の Chrome はタブを残す)。 */
+const COACH_RELOAD_AFTER_MS = 5 * 60 * 1000;
+let coachLoadedAt = 0;
+
+function watchCoachReturn() {
+  const maybeReload = () => {
+    if (document.visibilityState !== 'visible' || coachBusy) return;
+    if (Date.now() - coachLoadedAt > COACH_RELOAD_AFTER_MS) loadCoachView();
+  };
+  document.addEventListener('visibilitychange', maybeReload);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) maybeReload(); });
 }
 
 function renderCoachPublished() {

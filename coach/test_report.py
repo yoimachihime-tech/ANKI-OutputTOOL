@@ -172,7 +172,8 @@ def main():
     f = facts(WED, change=lambda d, r: set_row("03", m=85, days={TUE})(d, set_row("04", m=6)(d, r)))
     hits = [r["行"] for r, h in report.evaluate(RR, f) if h]
     case("3 行目と 10 行目が両方当たる", hits, ["3", "10"])
-    case("出すのは上の 1 つ(3 行目)", report.pick(RR, f)["行"], "3")
+    case("提案は上の 1 つ。3 行目は毎朝の表示だけなので、提案は 10 行目", report.pick(RR, f)["行"], "10")
+    case("3 行目は毎朝の表示の文になる", report.display_lines(RR, f), ["今日は「最小の日」:物語と声だけで終えてよい日です"])
     case("提案の文は 1 行", report.proposal_text(RR, f).count("\n"), 0)
     case("当たり無しの文", report.proposal_text(RR, facts(WED)), "2 週の提案:今は変えません(どの決まりにも当たりませんでした)")
 
@@ -251,6 +252,20 @@ def connect_tests(n, text):
     calls = {"week": 0}
     try:
         report.common.LOG_PATH = os.path.join(tmp, "coach.log")  # 本物の記録に書かない
+        sp = os.path.join(tmp, "story_state.json")
+        case("やり残し:まだ入れていない → わからない(None)", report.leftover_now(sp), None)
+        with open(sp, "w", encoding="utf-8") as f:
+            json.dump({"weeks": {"2026-W50": {"put_at": "2026-12-13T21:00", "leftover_eps": 1},
+                                 "2026-W51": {"put_at": "2026-12-20T21:00", "leftover_eps": 3},
+                                 "2026-W52": {"built": "x"}}}, f)
+        case("やり残し:一番新しく入れた週の数", report.leftover_now(sp), 3)
+        os.remove(sp)  # 後の「書いたファイル」の試験に混ぜない
+        import count_days
+        mv = count_days.load_moves()
+        case("行の付け替え:習熟用は 12/8 まで 03・12/9 から 02・ほかの 02 はそのまま",
+             [count_days.row_on("02 昼・声に出す::習熟用", d, mv) for d in ("2026-12-08", "2026-12-09")]
+             + [count_days.row_on("02 昼・声に出す", "2026-12-01", mv)], ["03", "02", "02"])
+        case("行の付け替え:表が無ければ今の行", count_days.load_moves(os.path.join(tmp, "無い.json")), [])
 
         def fake_week(col, rday, until, rr, plan, state):
             calls["week"] += 1

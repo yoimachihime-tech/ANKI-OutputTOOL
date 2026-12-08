@@ -1,5 +1,8 @@
 """00 予定 に「使い方」のカードを 1 枚置く(2026-12-08 のユーザーの頼み:00 から使い方のページをブラウザで開きたい)。
 
+※ 今はこのノートを board.py が予定カードとして毎朝書く。この台本は夜の仕事から外した(残すのは戻し用・
+  open_in などの部品を board が使う)。PRESS の文は戻した時だけ出る(2026-12-09 の総点検)。
+
 - 型は 05 の合図と同じ「母艦 合図 v1」(題・すること・リンク・リンクの文字・押し方)。新しい型は作らない。
 - カードは新規のまま置いておく = 00 を押せばいつでも出る(押さずに戻る)。
 - 間違えてボタンを押して新規でなくなったら、夜の仕事が新規に戻す(位置は 00 の中なので順番は関係ない)。
@@ -142,6 +145,9 @@ def main() -> None:
                 tidy_cards.restore(dst)
                 col = common.open_col()
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+            left = common.unsent(col)
+            if left:
+                raise common.CoachStop(f"送っていない行が {left} 残った(使い方のカード)")
         common.log("使い方のカードを書きました" + ("・AnkiWeb へ送りました" if auth else ""))
     except common.CoachStop as e:
         common.fail(str(e))

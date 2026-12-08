@@ -461,6 +461,9 @@ def _generate(target, plan, rules, words, ws, call, apply, save):
         except ValueError as e:
             common.log(f"物語 {target}: {e}")
             continue
+        except Exception as e:  # noqa: BLE001 — AI が混んでいる・時間切れ・上限(呼べない)= 今夜はここまで。通った話は下書きに残っている
+            common.log(f"物語 {target}: AI を呼べませんでした({e!r})。通った話は取っておき、残り {missing} 話は次の晩に")
+            break
         if not draft["series"]:  # 新しいシリーズ:名前と登場人物は最初に通った答えで決める
             cast = [c for c in raw.get("cast") or [] if c.get("name")]
             voices = {}
@@ -497,6 +500,9 @@ def _generate(target, plan, rules, words, ws, call, apply, save):
             draft["episodes"][str(ep["ep"])] = ep
             seen |= sentences_of([{"episodes": [ep]}])
             common.log(f"物語 {target}: 第{ep['ep']}話 通った「{ep['title']}」")
+            if apply:  # 通った話は 1 話ごとに下書きへ(後で止まっても、呼んだ分の成果を捨てない。2026-12-09 の総点検)
+                os.makedirs(os.path.dirname(draft_path(target)), exist_ok=True)
+                publish.write_json(draft_path(target), draft)
     if apply:
         os.makedirs(os.path.dirname(draft_path(target)), exist_ok=True)
         publish.write_json(draft_path(target), draft)
@@ -572,11 +578,12 @@ def decision_for(week: str, data: dict, ws: dict, rules: dict) -> dict:
     head = " ".join(f"{who}: {line}" for who, line in ep1["listen"][:3])
     when = ("作り直した版なので、" if ws.get("version", 1) > 1 else "") + \
         "「入れる」を押した時だけ、日曜の夜に入れます(作ったその晩は入れません)" if first_wait else \
-        "「止める」「作り直す」を押さなければ、日曜の夜に入れます"
+        "「今週は入れない」「作り直す」を押さなければ、日曜の夜に入れます(次の週はまた作ります)"
     return {"id": f"story-{week}-v{ws['version']}", "asked_at": _now(),
             "question": f"{week} の物語「{data['series']}」({len(data['episodes'])} 話)を入れますか",
             "detail": f"{when}。題:{titles}。狙いの語:{words}。第 1 話の最初の 3 行:{head}",
-            "choices": list(ch), "allow_note": True, "pc": True}  # pc = 答えは story_put が使う(publish の印)
+            "choices": list(ch), "allow_note": True, "pc": True,  # pc = 答えは story_put が使う(publish の印)
+            "closes_after_days": NOTICE_CLOSE_DAYS}  # その週が過ぎたら要らない(答えても答えなくても 14 日で外す)
 
 
 def run_make(today: dt.date, *, apply: bool, col=None, col_path: str = None, call=None, rules: dict = None) -> int:

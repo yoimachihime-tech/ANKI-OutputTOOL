@@ -111,6 +111,11 @@ def sync(col, auth, *, allow_initial_download: bool = False):
     raise CoachStop(f"全同期を求められました({name})。何もせずに止まります。手で確かめてください。")
 
 
+def unsent(col, tables=("notes", "cards", "decks")) -> int:
+    """送っていない行(usn = -1)の数。送った後に 0 であることを確かめる(夜の台本の共通の確かめ。2026-12-09 の総点検)"""
+    return sum(col.db.scalar(f"select count() from {t} where usn = -1") or 0 for t in tables)
+
+
 def sync_media(col, auth, timeout_min: int = 90) -> None:
     """音声などの同期。裏で動くので、終わるまで待つ。最初の 1 回は AnkiWeb の音声を全部取り寄せる。"""
     import sqlite3

@@ -4,7 +4,8 @@
 > このプロジェクトだけの決まり: 下の本文(特に「変更時の注意」・`docs/` を変えたら `cd tools && npm test`・
 > 実データの JSON は試験で一時ファイルへ差し替える・Anki コレクションの移行は下見 → `--apply`)。
 > 【会話の最初に】`C:\Python314\python.exe coach\publish.py --answers` で、ユーザーが Web ツールの「予定と判断」の画面で答えた判断を読む
-> (まだ読んでいない物だけ出る。判断の足し方・完了までの予定は %LOCALAPPDATA%\AnkiCoach の decisions.json・roadmap.json。決めは coach/DESIGN.md の「Web ツールを「予定と判断」の画面に」)。
+> (まだ読んでいない物だけ出る。答えどおりに処理し終えた判断は、言われなくても同じ会話で
+> `coach\publish.py --close <id>` で閉じて `--push` する = 2026-12-09 のユーザーの決め。PC が使う答えは持ち主の台本が閉じる。判断の足し方・完了までの予定は %LOCALAPPDATA%\AnkiCoach の decisions.json・roadmap.json。決めは coach/DESIGN.md の「Web ツールを「予定と判断」の画面に」)。
 > 画面の行き来(リンク・ボタン)は、設計書に「どこから・どこへ・何の文字で」を言葉で書き、完了の条件と試験に 1 行ずつ入れる(「›」などの記号だけで書かない = 2026-12-09 に予定カードから判断の画面へのリンクが抜けた)。
 
 ## エフォートの対応表(決まりの元 = 共通の RULES.md の C21・写さない)
@@ -4331,6 +4332,13 @@ docs/
                                      持たず、429応答から学習する(2026-08-06追加。
                                      詳細は「Gemini APIの使用状況カウンタ /
                                      まとめて生成(バッチ)」を参照)
+  lib/coach.js                      「予定と判断」の画面(2026-12-08追加)の
+                                     部品。隠しタブ _Coach の欄の持ち主
+                                     (PC 7 つ / Web 2 つ)・答えとカレンダーの
+                                     合わせ方・曜日の休み(任意のキー week)。
+                                     通信は lib/sheets.js。決めは
+                                     coach/DESIGN.md の「Web ツールを「予定と
+                                     判断」の画面に」
   shared/                           デスクトップ版と共有する資産
 tools/
   export_shared_card_defs.py        docs/shared/*.json を生成

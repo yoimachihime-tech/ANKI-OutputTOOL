@@ -270,6 +270,14 @@ def decision_lines() -> list:
     return out
 
 
+DECISION_LINE_HEADS = ("判断 ", "答え ", "判断の一覧が読めません")
+
+
+def is_decision_line(text: str) -> bool:
+    """decision_lines が出した行か(publish が Web の ① から外す。数は Web の ② が今の物を出すため)"""
+    return text.startswith(DECISION_LINE_HEADS) and ("件" in text or "読めません" in text)
+
+
 def link_lines(rules: dict, cfg: dict) -> list:
     """予定カードの下の段のリンク(表 plan_rules.json の「リンク」= 1 行 1 つ。次のリンクも表に足すだけ)。
     開くアプリは使い方のリンクと同じ(config の guide_browser)。https でない行は出さない"""
@@ -477,6 +485,9 @@ def main() -> None:
                 tidy_cards.restore(dst)
                 col = common.open_col()
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+            left = common.unsent(col)
+            if left:
+                raise common.CoachStop(f"送っていない行が {left} 残った(看板・予定カード)")
         common.log("看板と予定カードを書きました" + ("・AnkiWeb へ送りました" if auth else ""))
         if save:
             write_state(today, "書きました")

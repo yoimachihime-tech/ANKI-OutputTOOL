@@ -390,6 +390,25 @@ def counts_saved(work):
     got = sm.load_state()["weeks"].get("2027-W06", {}).get("tts_chars", 0)
     ok(got == want, "[14] 音声の字数は 1 文作るごとに足して保存(途中で止まっても残る)", (got, want))
 
+    # [14b] 2026-12-09 の総点検:1 回目で 2 話通り、2 回目で AI が混んで呼べない → 通った 2 話は下書きに残り、止まらない
+    class BusyAI(FakeAI):
+        def __call__(self, prompt, schema):
+            if self.n >= 1:
+                self.n += 1
+                raise RuntimeError("Gemini APIが一時的に混雑しています(試し)")
+            return super().__call__(prompt, schema)
+
+    r2 = dict(r, **{"1 回に作る話の数": 2})
+    half = raw_answer(w50(), series="Busy Café")
+    half["episodes"] = half["episodes"][:2]
+    busy = BusyAI([half])
+    rc = safe(sm.run_make, dt.date(2027, 2, 17), apply=True, call=busy, col_path=os.path.join(work, "none.anki2"),
+              rules=r2)
+    draft = sm.publish.read_json(sm.draft_path("2027-W08"), None) or {}
+    ok(sorted((draft.get("episodes") or {}).keys()) == ["1", "2"],
+       "[14b] AI が混んで呼べなくても、通った話は下書きに残る", sorted((draft.get("episodes") or {}).keys()))
+    ok(busy.n == 2 and not isinstance(rc, Exception) and rc != 3, "[14b] 呼べなかった所でその晩は止め、思わぬ誤りにしない", (busy.n, rc))
+
 
 def col_trial_no_write(work):
     print("[12] --col の試しは story_state.json を書かない")

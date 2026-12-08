@@ -123,12 +123,14 @@ def all_decisions(p: dict) -> list:
 
 
 def closed_ids(data_dir: str = None) -> set:
-    """答えが無いまま閉じた判断の id(publish・board が Web と判断の数から外す)。読めなければ空"""
+    """帳面で処理し終えた判断の id(publish・board が Web と判断の数から外す)。読めなければ空。
+    答えが無いまま閉じた物だけでなく、書いた・変えない・端・表に無い・戻した・そのまま も外す
+    (帳面に済みの印がある答えは PC がもう使わない = Web で「変える」を押しても何も起きないため。2026-12-09 の総点検)"""
     try:
         led = load_ledger(paths(data_dir or common.DATA_DIR)["ledger"])
     except common.CoachStop:
         return set()
-    return {i for i, s in led["判断"].items() if isinstance(s, dict) and s.get("状態") in CLOSED_UNANSWERED}
+    return {i for i, s in led["判断"].items() if isinstance(s, dict) and s.get("状態")}
 
 
 # ---- 値と段 ----
