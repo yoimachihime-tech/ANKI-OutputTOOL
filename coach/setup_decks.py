@@ -45,7 +45,9 @@ def counts(col) -> dict:
 
 def plan(col):
     names = {d.name for d in col.decks.all_names_and_ids()}
-    new_decks = [n for n in PARENT_DECKS if n not in names]
+    # 行の番号(先頭 2 文字)で「もうある」を見る = 00 は看板で名前が毎朝変わる(見直しの一覧 4:名前で見ると 00 が 2 つ目として作られる)
+    heads = {n.split("::")[0][:3] for n in names if "::" not in n}
+    new_decks = [n for n in PARENT_DECKS if n not in names and n[:3] not in heads]
     used = set()
     for d in col.decks.all_names_and_ids():
         deck = col.decks.get(d.id)

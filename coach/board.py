@@ -13,6 +13,7 @@ import html
 import json
 import os
 import sys
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -236,7 +237,8 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
         if head and head not in have:
             continue
         keys = [k for k in vals if "{" + k + "}" in text]
-        if any(isinstance(vals[k], int) and vals[k] == 0 for k in keys):
+        # 出さないのは枚数(名前が _n で終わる値)が 0 の行だけ。分は 1〜2 枚だと 0 に丸まるので見ない(見直しの一覧 1)
+        if any(k.endswith("_n") and vals[k] == 0 for k in keys):
             continue
         s = html.escape(text.format(**{k: vals.get(k, "") for k in ("pick", "review_n", "review_min", "ahead_days",
                                                                     "ahead_n", "ahead_min", "next_day", "carry_n")}))
@@ -262,7 +264,9 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
     body = "<br>".join(out) + "<hr>" + "<br>".join(html.escape(x) for x in foot)
     title = f"{today.month}/{today.day}({WEEK[today.weekday()]}) {' ・ '.join(kinds)}"
     url = guide_card.guide_link(cfg)
-    return [html.escape(title), body, html.escape(url, quote=True), html.escape(LINK_TEXT), html.escape(PRESS)]
+    out = [html.escape(title), body, html.escape(url, quote=True), html.escape(LINK_TEXT), html.escape(PRESS)]
+    # Anki はノートを保存する時に NFC にそろえる。そろえずに比べると、NFD の題で毎朝「まだ残っている」で止まる(見直しの一覧 2)
+    return [unicodedata.normalize("NFC", x) for x in out]
 
 
 def plan(col, cfg, today: dt.date):
