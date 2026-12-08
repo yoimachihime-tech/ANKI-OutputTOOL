@@ -160,6 +160,54 @@ def main() -> None:
             f.write('[{"id": 1}, "文字だけ"]')  # 形が崩れた一覧
         check("一覧が崩れても止まらず 1 行で知らせる", board.decision_lines() == ["判断の一覧が読めません(次の会話で Claude が直します)"])
         check("試験の記録は一時の場所へ", os.path.exists(common.LOG_PATH) and common.LOG_PATH.startswith(tmp))
+
+        # 7. push の中身:看板の記録が今日の時だけ today・published_at(見直しの一覧 8)・report・status
+        check("PC の持ち物に report と status", "report" in publish.PC_KEYS and "status" in publish.PC_KEYS
+              and not set(publish.PC_KEYS) & set(publish.WEB_KEYS))
+        publish.write_json(publish.DECISIONS_PATH, [])
+        publish.BOARD_STATE_PATH = os.path.join(tmp, "board_state.json")
+        publish.REPORT_DIR = os.path.join(tmp, "reports")
+        os.makedirs(publish.REPORT_DIR)
+        card = {"board": "00 12/19土 休みの日 今週4/5日", "title": "12/19(土) 休みの日", "lines": [], "foot": []}
+        saved_card = publish.today_from_col
+        publish.today_from_col = lambda col: dict(card)
+        try:
+            day = dt.date(2026, 12, 19)
+            v = publish.push_values(None, day)
+            check("記録が一度も無い間は、予定カードの題の日付で見る(入れた直後の夜)", v["status"]["ok"] is True and "today" in v)
+            v = publish.push_values(None, dt.date(2026, 12, 20))
+            check("記録が無く題の日付も違う → today を書かない", v["status"]["ok"] is False and "today" not in v)
+            check("→ 初回前は「作れませんでした」ではなく「まだ一度も作っていません」",
+                  v["status"]["message"] == publish.BOARD_FIRST)
+            publish.write_json(publish.BOARD_STATE_PATH, {"day": "2026-12-18", "at": "x"})
+            v = publish.push_values(None, day)
+            check("看板の記録が昨日 → today と published_at を書かない", "today" not in v and "published_at" not in v)
+            check("→ status に「看板が作れませんでした」", v["status"]["ok"] is False
+                  and v["status"]["message"].startswith("看板が作れませんでした") and v["status"]["day"] == "2026-12-19")
+            check("→ 判断・予定・種類・報告は書く", {"decisions", "roadmap", "kinds", "report", "status"} <= set(v))
+            check("→ 書く鍵は全部 PC の持ち物", set(v) <= set(publish.PC_KEYS))
+            publish.write_json(publish.BOARD_STATE_PATH, {"day": "2026-12-19", "at": "x"})
+            v = publish.push_values(None, day)
+            check("看板の記録が今日 → today・published_at を書く", v["status"]["ok"] is True and v["today"]["board"] == card["board"]
+                  and v["published_at"] == v["today"]["at"] and v["status"]["message"] == "")
+            check("報告が無い時は report = null", v["report"] is None)
+            publish.write_json(os.path.join(publish.REPORT_DIR, "report_2026-12-12.json"), {"day": "2026-12-12"})
+            publish.write_json(os.path.join(publish.REPORT_DIR, "report_2026-12-19.json"), {"day": "2026-12-19"})
+            publish.write_json(os.path.join(publish.REPORT_DIR, "report_2026-12-19.txt.json.bak"), {"day": "x"})
+            check("report = 一番新しい報告", publish.push_values(None, day)["report"] == {"day": "2026-12-19"})
+            with open(os.path.join(publish.REPORT_DIR, "report_2026-12-26.json"), "w", encoding="utf-8") as f:
+                f.write("{壊れた")
+            check("一番新しいのが壊れていたら 1 つ前", publish.push_values(None, day)["report"] == {"day": "2026-12-19"})
+            with open(publish.BOARD_STATE_PATH, "w", encoding="utf-8") as f:
+                f.write("{壊れた")
+            check("看板の記録が壊れていたら作れなかった扱い", publish.push_values(None, day)["status"]["ok"] is False)
+            fake = FakeSheets(tabs=("_Coach",))
+            vv = publish.push_values(None, day)
+            publish.CoachTab(fake, "SID").write(vv)
+            check("失敗の日にシートへ書く行に today・published_at が無い",
+                  {r[0] for r in fake.rows} == {"decisions", "roadmap", "kinds", "report", "status"})
+        finally:
+            publish.today_from_col = saved_card
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("全部 OK" if not FAILS else f"NG {len(FAILS)} 件")

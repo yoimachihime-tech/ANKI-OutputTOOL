@@ -260,7 +260,7 @@ def decision_lines() -> list:
     return out
 
 
-def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
+def card_fields(col, days: Days, today: dt.date, cfg: dict, extra: list = ()) -> list:
     rules = days.rules
     kinds = kinds_of(days, today)
     lines = list(rules["日の種類"][kinds[0]])
@@ -306,6 +306,7 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
     if planned_min(rules, y) > 0:
         voice = "○" if yd["行"].get("02", {}).get("枚", 0) else "なし"
         foot.append(f"昼の声 {voice} 夜の 3 文 {write3_mark(col, y, days.rollover)}")
+    foot += list(extra)  # 週の報告・2 週の提案(report.board_lines。報告の朝・提案の朝だけ)
     foot += decision_lines()
     body = "<br>".join(out) + "<hr>" + "<br>".join(html.escape(x) for x in foot)
     title = f"{today.month}/{today.day}({WEEK[today.weekday()]}) {' ・ '.join(kinds)}"
@@ -315,7 +316,29 @@ def card_fields(col, days: Days, today: dt.date, cfg: dict) -> list:
     return [unicodedata.normalize("NFC", x) for x in out]
 
 
-def plan(col, cfg, today: dt.date):
+def report_lines(col, today: dt.date, save: bool) -> list:
+    """週の報告と 2 週の提案の行(DESIGN.md の「S5 のつなぎ」)。どんな誤りでも看板と予定カードは止めない"""
+    try:
+        import report
+        return report.board_lines(col, today, save=save)
+    except Exception as e:  # noqa: BLE001
+        common.log(f"週の報告のつなぎが止まりました: {e!r}")
+        return []
+
+
+BOARD_STATE_PATH = os.path.join(common.DATA_DIR, "board_state.json")  # publish --push が見る(見直しの一覧 8)
+
+
+def write_state(today: dt.date, result: str) -> None:
+    """本物の --apply で終わりまで通った印(今日の看板と予定カードが今の物になった)"""
+    data = json.dumps({"day": today.isoformat(), "at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                       "result": result}, ensure_ascii=False).encode("utf-8")
+    with open(BOARD_STATE_PATH + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(BOARD_STATE_PATH + ".tmp", BOARD_STATE_PATH)
+
+
+def plan(col, cfg, today: dt.date, save: bool = False):
     """(did, 今の名前, 新しい名前, ノート id, 書き換える欄 or None, 新規に戻すカード id の列)"""
     rules = load_rules()
     did, name = common.row_deck(col, "00")
@@ -327,7 +350,7 @@ def plan(col, cfg, today: dt.date):
     note = col.get_note(nid)
     if note.note_type()["name"] != sig.MODEL:
         raise common.CoachStop(f"予定カードの型が {sig.MODEL} でない")
-    fields = card_fields(col, days, today, cfg)
+    fields = card_fields(col, days, today, cfg, report_lines(col, today, save))
     edit = fields if note.fields != fields else None
     reset = col.db.list("select id from cards where nid = ? and type != 0", nid)
     wrong_deck = col.db.list("select id from cards where nid = ? and did != ?", nid, did)
@@ -376,7 +399,8 @@ def main() -> None:
                 f.write(data)
             os.replace(count_days.OUT_PATH + ".tmp", count_days.OUT_PATH)
         today = dt.date.fromisoformat(args.today) if args.today else anki_today(col)
-        did, name, new_name, nid, fields, reset = plan(col, cfg, today)
+        save = bool(args.apply and not args.col)  # 報告のファイルと判断を書くのは本物の --apply だけ
+        did, name, new_name, nid, fields, reset = plan(col, cfg, today, save)
         if name != new_name:
             common.log(f"看板: 「{name}」→「{new_name}」")
         if fields:
@@ -386,6 +410,8 @@ def main() -> None:
             common.log(f"新規に戻す: 予定カード {len(reset)} 枚(ボタンが押されていた)")
         if name == new_name and not fields and not reset:
             common.log("看板と予定カード: 変える物はありません")
+            if save:
+                write_state(today, "変える物なし")
             return
         if not args.apply:
             common.log("下見だけです(--apply で書きます)")
@@ -407,7 +433,7 @@ def main() -> None:
             problems = []
             if after != before:
                 problems.append(f"数(カード・ノート・全同期の印)が {before} のはずが {after}")
-            _d, name2, new2, _n, fields2, reset2 = plan(col, cfg, today)
+            _d, name2, new2, _n, fields2, reset2 = plan(col, cfg, today, save)
             if name2 != new2 or fields2 or reset2:
                 problems.append("まだ変えていない物が残っている")
             if problems:
@@ -429,6 +455,8 @@ def main() -> None:
                 col = common.open_col()
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
         common.log("看板と予定カードを書きました" + ("・AnkiWeb へ送りました" if auth else ""))
+        if save:
+            write_state(today, "書きました")
     except common.CoachStop as e:
         common.fail(str(e))
     finally:

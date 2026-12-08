@@ -220,8 +220,91 @@ def main():
     case("報告の日 = その週の月曜 + 5", [report.report_day_of(D(2026, 12, x)) for x in (14, 17, 20)],
          [D(2026, 12, 19)] * 3)
 
+    connect_tests(n, text)
     print("全部 OK" if not bad else f"NG {bad}")
     return 1 if bad else 0
+
+
+def connect_tests(n, text):
+    """S5 のつなぎ(予定カード・判断・_Coach の report)。数えは偽物に差し替え、ファイルは一時の場所"""
+    import json
+    import shutil
+    import tempfile
+    case("報告の朝:12/12 は最初の日より前・12/19 は出す・12/20(日)は出さない・12/26 は出す",
+         [report.is_report_morning(RR, D(2026, 12, x)) for x in (12, 19, 20, 26)], [False, True, False, True])
+    js = report.report_json(n, text, D(2026, 12, 23), "2026-12-19T04:31:00+09:00")
+    case("report の鍵", sorted(js), sorted(["day", "heading", "stats", "rows", "lines", "next_proposal", "made_at"]))
+    case("report の数の表(今週・自動の休み)", js["stats"][:2], [{"label": "今週", "value": "3/4 日"},
+                                                       {"label": "自動の休み", "value": "1 日"}])
+    case("report の行の表に 00 が無い・見出し", ("00" in [r[0] for r in js["rows"]["body"]], js["rows"]["head"]),
+         (False, ["行", "枚", "分"]))
+    case("report の文 = 報告の文の 2 行目から", js["lines"] == text.split("\n")[1:] and js["heading"] == text.split("\n")[0], True)
+    case("report は JSON にできる", isinstance(json.dumps(js, ensure_ascii=False), str), True)
+    case("選択肢:提案→はい / 自動+知らせる", [report.choices_for(RR, "提案→はい"), report.choices_for(RR, "自動+知らせる")],
+         [["はい", "いいえ"], ["わかりました", "今回はやめる"]])
+    case("提案の朝の下ごしらえ(12/23・12/29 は見る・12/30 と 12/16 は見ない)",
+         [report.maybe_proposal_morning(RR, D(2026, 12, x)) for x in (23, 29, 30, 16)], [True, True, False, False])
+
+    tmp = tempfile.mkdtemp()
+    saved = (report.weekly_report, report.proposal_report, report.board.anki_today, report.board.load_rules,
+             report.common.LOG_PATH)
+    calls = {"week": 0}
+    try:
+        report.common.LOG_PATH = os.path.join(tmp, "coach.log")  # 本物の記録に書かない
+
+        def fake_week(col, rday, until, rr, plan, state):
+            calls["week"] += 1
+            calls["until"] = until
+            return text, n
+        hit = facts(WED, backlog={**ZERO, "03": 300})  # 1 行目が当たる数
+        report.weekly_report = fake_week
+        report.proposal_report = lambda col, today, rr, plan: (report.proposal_text(rr, hit), True, [], hit)
+        report.board.anki_today = lambda col: D(2026, 12, 8)  # 写しの今日
+        report.board.load_rules = lambda: PLAN
+        dpath = os.path.join(tmp, "decisions.json")
+        with open(dpath, "w", encoding="utf-8") as f:
+            json.dump([{"id": "old"}], f)
+
+        lines = report.board_lines(None, D(2026, 12, 19), save=False, data_dir=tmp, decisions_path=dpath)
+        case("写し(save なし)の 12/19:予定カードに報告の 1 行", lines, [report.REPORT_LINE])
+        case("写しではファイルを書かない", sorted(os.listdir(tmp)), ["decisions.json"])
+        case("先の日を作る時、数えるのは写しの昨日まで", calls["until"], D(2026, 12, 7))
+        lines = report.board_lines(None, D(2026, 12, 19), save=True, data_dir=tmp, decisions_path=dpath)
+        case("本物の 12/19:報告の 1 行・json と txt を置く",
+             (lines, os.path.exists(os.path.join(tmp, "report_2026-12-19.json")),
+              os.path.exists(os.path.join(tmp, "report_2026-12-19.txt"))), ([report.REPORT_LINE], True, True))
+        before = calls["week"]
+        report.board_lines(None, D(2026, 12, 19), save=True, data_dir=tmp, decisions_path=dpath)
+        case("12:00 の回は作り直さない(ファイルを読むだけ)", calls["week"], before)
+        case("12/20 は報告の行なし", report.board_lines(None, D(2026, 12, 20), save=True, data_dir=tmp, decisions_path=dpath), [])
+
+        lines = report.board_lines(None, WED, save=True, data_dir=tmp, decisions_path=dpath)
+        with open(dpath, encoding="utf-8") as f:
+            decs = json.load(f)
+        case("提案の朝:判断を 1 件足す(id は日付)・予定カードに行は足さない",
+             ([d["id"] for d in decs], lines), (["old", "proposal-2026-12-23"], []))
+        case("判断の問い・選択肢(1 行目 = 自動)", (decs[1]["question"], decs[1]["choices"]),
+             ("2 週の提案:03 の新規を 0(消えたら戻す)", ["わかりました", "今回はやめる"]))
+        report.board_lines(None, WED, save=True, data_dir=tmp, decisions_path=dpath)
+        with open(dpath, encoding="utf-8") as f:
+            case("同じ朝に 2 回回しても二重に足さない", len(json.load(f)), 2)
+        lines = report.board_lines(None, WED, save=False, data_dir=tmp, decisions_path=os.path.join(tmp, "no.json"))
+        case("写しでは判断を足さず、予定カードに(写し)の 1 行",
+             (os.path.exists(os.path.join(tmp, "no.json")), lines[0].startswith("(写し)2 週の提案:")), (False, True))
+        report.proposal_report = lambda col, today, rr, plan: (report.proposal_text(rr, facts(WED)), True, [], facts(WED))
+        case("当たりが無い提案の朝は何も足さない",
+             report.board_lines(None, WED, save=True, data_dir=tmp, decisions_path=os.path.join(tmp, "no.json")), [])
+
+        def boom(*a):
+            raise RuntimeError("試しの誤り")
+        report.weekly_report = boom
+        os.remove(os.path.join(tmp, "report_2026-12-19.json"))
+        case("報告が思わぬ誤りでも止めず 1 行で知らせる",
+             report.board_lines(None, D(2026, 12, 19), save=True, data_dir=tmp, decisions_path=dpath), [report.REPORT_FAIL_LINE])
+    finally:
+        (report.weekly_report, report.proposal_report, report.board.anki_today, report.board.load_rules,
+         report.common.LOG_PATH) = saved
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

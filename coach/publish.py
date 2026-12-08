@@ -1,7 +1,7 @@
 """Web ツールの「予定と判断」の画面との受け渡し(決めは DESIGN.md の「Web ツールを「予定と判断」の画面に」)。
 
 場所 = 添削結果と同じスプレッドシートの隠しタブ _Coach(A 列 = キー、B 列 = JSON)。欄の持ち主は 1 つ:
-- PC(この台本)が書く:today・decisions・roadmap・kinds・published_at
+- PC(この台本)が書く:today・decisions・roadmap・kinds・published_at・report(週の報告)・status(看板が作れたか)
 - Web ツールが書く:answers・calendar(この台本は読むだけ)
 
   --pull     answers と calendar を読んで %LOCALAPPDATA%/AnkiCoach の answers.json・calendar.json に写す(朝の組の最初・夜の組の最初)
@@ -25,12 +25,14 @@ sys.path.insert(1, os.path.dirname(HERE))
 import common  # noqa: E402
 
 TAB = "_Coach"
-PC_KEYS = ("today", "decisions", "roadmap", "kinds", "published_at")
+PC_KEYS = ("today", "decisions", "roadmap", "kinds", "published_at", "report", "status")
 WEB_KEYS = ("answers", "calendar")
 DECISIONS_PATH = os.path.join(common.DATA_DIR, "decisions.json")
 ROADMAP_PATH = os.path.join(common.DATA_DIR, "roadmap.json")
 ANSWERS_PATH = os.path.join(common.DATA_DIR, "answers.json")
 CALENDAR_PATH = os.path.join(common.DATA_DIR, "calendar.json")
+BOARD_STATE_PATH = os.path.join(common.DATA_DIR, "board_state.json")  # board.py が本物の --apply で通った日
+REPORT_DIR = common.DATA_DIR  # report_YYYY-MM-DD.json(board.py が報告の朝に置く)
 CELL_LIMIT = 45000  # Sheets の 1 セル 50,000 字(_AppSync と同じ余裕)
 
 
@@ -155,16 +157,56 @@ def today_from_col(col) -> dict:
             "foot": [plain(x) for x in foot.split("<br>") if plain(x)]}
 
 
-def push_values(col) -> dict:
+def board_ran_on(day: dt.date) -> bool:
+    """今日の看板と予定カードが、board.py の本物の回で作れたか(見直しの一覧 8)"""
+    try:
+        st = read_json(BOARD_STATE_PATH, {})
+    except ValueError:
+        return False
+    return isinstance(st, dict) and st.get("day") == day.isoformat()
+
+
+def latest_report():
+    """一番新しい週の報告(無ければ None)。次の土曜まで同じ物を出す"""
+    try:
+        names = sorted(n for n in os.listdir(REPORT_DIR) if re.fullmatch(r"report_\d{4}-\d{2}-\d{2}\.json", n))
+    except FileNotFoundError:
+        return None
+    for n in reversed(names):
+        try:
+            return read_json(os.path.join(REPORT_DIR, n), None)
+        except ValueError:
+            common.log(f"受け渡し: {n} が読めません(前の報告を見ます)")
+    return None
+
+
+BOARD_FAIL = "看板が作れませんでした({day} の朝の看板の回が終わっていません。coach.log を見てください)"
+BOARD_FIRST = "看板はまだ一度も作っていません(初回は次の朝 4:30 の回です)"
+
+
+def push_values(col, today: dt.date = None) -> dict:
+    """書く中身。今日の看板が作れていなければ today と published_at を書かない(古い看板を新しい時刻で出さない)"""
     import board
     rules = board.load_rules()
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
-    today = dict(today_from_col(col), at=now)
-    return {"today": today,
-            "decisions": read_json(DECISIONS_PATH, []),
-            "roadmap": read_json(ROADMAP_PATH, []),
-            "kinds": rules.get("カレンダーの種類", []),
-            "published_at": now}
+    day = today or board.anki_today(col)
+    card = today_from_col(col)
+    ok = board_ran_on(day)
+    if not ok and not os.path.exists(BOARD_STATE_PATH):
+        # 記録を書く board がまだ一度も回っていない間(入れた直後)は、予定カードの題の日付で見る(題 = 「12/9(水) …」)
+        ok = card.get("title", "").startswith(f"{day.month}/{day.day}(")
+    message = "" if ok else BOARD_FAIL.format(day=day)
+    if not ok and not os.path.exists(BOARD_STATE_PATH):
+        message = BOARD_FIRST  # まだ一度も看板を作っていない = 失敗ではない(入れた日の夜に「作れませんでした」と出さない)
+    values = {"decisions": read_json(DECISIONS_PATH, []),
+              "roadmap": read_json(ROADMAP_PATH, []),
+              "kinds": rules.get("カレンダーの種類", []),
+              "report": latest_report(),
+              "status": {"ok": ok, "day": day.isoformat(), "message": message, "at": now}}
+    if ok:
+        values["today"] = dict(card, at=now)
+        values["published_at"] = now
+    return values
 
 
 def show_answers() -> int:
@@ -196,6 +238,7 @@ def main() -> None:
     g.add_argument("--answers", action="store_true")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--col")
+    ap.add_argument("--today", help="試し用:この日の看板の回を見る(YYYY-MM-DD)")
     args = ap.parse_args()
     if args.answers:
         show_answers()
@@ -213,7 +256,7 @@ def main() -> None:
         else:
             col = common.open_col()  # board.py が書いて送った後の手元の写しを読むだけ(同期しない・書かない)
         try:
-            values = push_values(col)
+            values = push_values(col, dt.date.fromisoformat(args.today) if args.today else None)
         finally:
             col.close(downgrade=False)
         if args.dry:
@@ -222,7 +265,10 @@ def main() -> None:
         tab = CoachTab.open(cfg)
         tab.ensure()
         tab.write(values)
-        common.log(f"受け渡し: 今日・判断 {len(values['decisions'])} 件・予定 {len(values['roadmap'])} 行を書きました")
+        if not values["status"]["ok"]:
+            common.log("受け渡し: " + values["status"]["message"] + "(今日の看板と書いた時刻は書いていない)")
+        common.log(f"受け渡し: {'今日・' if values['status']['ok'] else ''}判断 {len(values['decisions'])} 件・"
+                   f"予定 {len(values['roadmap'])} 行・週の報告 {(values['report'] or {}).get('day', 'なし')} を書きました")
     except common.CoachStop as e:
         common.fail(str(e))
 

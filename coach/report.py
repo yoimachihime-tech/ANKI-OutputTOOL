@@ -275,9 +275,12 @@ def proposal_text(rr: dict, f: dict) -> str:
     rule = pick(rr, f)
     if rule is None:
         return "2 週の提案:今は変えません(どの決まりにも当たりませんでした)"
+    return f"2 週の提案:{proposal_what(rule, f)}(量の決め方の {rule['行']} 行目:{rule['見る数']}・{rule['誰が']})"
+
+
+def proposal_what(rule: dict, f: dict) -> str:
     fill = {k: (v if v is not None else "?") for k, v in f.items()}
-    what = rule["する事"].format(**fill)
-    return f"2 週の提案:{what}(量の決め方の {rule['行']} 行目:{rule['見る数']}・{rule['誰が']})"
+    return rule["する事"].format(**fill)
 
 
 def proposal_dates(rr: dict, after: dt.date) -> dt.date:
@@ -419,6 +422,155 @@ def write_text(path: str, text: str) -> None:
     with open(path + ".tmp", "wb") as f:
         f.write(data)
     os.replace(path + ".tmp", path)
+
+
+# ---- 予定カード・判断・_Coach へのつなぎ(DESIGN.md の「S5 のつなぎ」) ----
+
+REPORT_LINE = "週の報告ができました(Web ツールの予定の画面で読めます)"
+REPORT_FAIL_LINE = "週の報告が作れませんでした(記録に残しました)"
+
+
+def report_paths(data_dir: str, day: dt.date) -> tuple:
+    base = os.path.join(data_dir, f"report_{day.isoformat()}")
+    return base + ".json", base + ".txt"
+
+
+def is_report_morning(rr: dict, today: dt.date) -> bool:
+    """報告の日(月曜 + 5 日)の朝で、表の「週の報告の最初の日」より前でない"""
+    return today >= dt.date.fromisoformat(rr["週の報告の最初の日"]) and report_day_of(today) == today
+
+
+def report_json(nums: dict, text: str, next_proposal, made_at: str) -> dict:
+    """Web の予定の画面が読む形(_Coach の report。形は DESIGN.md の「S5 のつなぎ」)"""
+    n = nums
+
+    def val(x, unit):
+        return "—" if x is None else f"{x} {unit}"
+    lines = text.split("\n")
+    return {
+        "day": n["報告の日"].isoformat(),
+        "heading": lines[0],
+        "stats": [
+            {"label": "今週", "value": f"{n['やった日']}/{n['予定の日']} 日"},
+            {"label": "自動の休み", "value": f"{n['自動の休み']} 日"},
+            {"label": "1 日の合計(中央)", "value": "—" if n["中央の分"] is None else n_min(n["中央の分"])},
+            {"label": "1 日の合計(最大)", "value": "—" if n["最大の分"] is None else n_min(n["最大の分"])},
+            {"label": "昼の声", "value": f"{n['昼の声']} 日"},
+            {"label": "夜の 3 文", "value": val(n["夜の 3 文"], "日")},
+            {"label": "覚えたカード", "value": val(n["覚えた"], "枚")},
+        ],
+        "rows": {"head": ["行", "枚", "分"],
+                 "body": [[h, v["枚"], round(v["分"], 1)] for h, v in n["行"].items() if h != "00"]},
+        "lines": lines[1:],
+        "next_proposal": next_proposal.isoformat() if next_proposal else None,
+        "made_at": made_at,
+    }
+
+
+def write_json_file(path: str, data) -> None:
+    raw = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+    with open(path + ".tmp", "wb") as f:
+        f.write(raw)
+    os.replace(path + ".tmp", path)
+
+
+def ensure_week_report(col, today: dt.date, until: dt.date, rr: dict, plan_rules: dict, *, save: bool,
+                       data_dir: str, state_path: str) -> dict:
+    """今日の報告。save なら一度だけ作ってファイルに置き、あればそれを読む(12:00 の回は作り直さない)"""
+    jpath, tpath = report_paths(data_dir, today)
+    if save and os.path.exists(jpath):
+        with open(jpath, encoding="utf-8") as f:
+            return json.load(f)
+    text, nums = weekly_report(col, today, until, rr, plan_rules, state_path)
+    data = report_json(nums, text, proposal_dates(rr, today), dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+    if save:
+        os.makedirs(data_dir, exist_ok=True)
+        write_text(tpath, text)
+        write_json_file(jpath, data)  # json が「できた」の印なので最後に
+    return data
+
+
+def choices_for(rr: dict, who: str) -> list:
+    table = {k: v for k, v in rr["判断の選択肢"].items() if isinstance(v, list)}
+    for k in sorted(table, key=len, reverse=True):
+        if who.startswith(k):
+            return list(table[k])
+    return ["わかりました"]
+
+
+def proposal_decision(rr: dict, rule: dict, f: dict, today: dt.date) -> dict:
+    """2 週の提案を、予定と判断の画面の判断 1 件にする(id は日付から = 同じ朝に二重に足さない)"""
+    text = proposal_text(rr, f)
+    return {"id": f"proposal-{today.isoformat()}",
+            "asked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "question": "2 週の提案:" + proposal_what(rule, f),
+            "detail": f"{text}。PC は量の設定をまだ書きません(S7 まで)。答えは次の会話で Claude が読みます。",
+            "choices": choices_for(rr, rule["誰が"]), "allow_note": True}
+
+
+def add_decision(path: str, dec: dict) -> bool:
+    """decisions.json に足す(同じ id があれば足さない)。足したら True"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            cur = json.load(f)
+    except FileNotFoundError:
+        cur = []
+    if not isinstance(cur, list):
+        raise common.CoachStop("decisions.json が並びの形でない(足していない)")
+    if any(isinstance(d, dict) and d.get("id") == dec["id"] for d in cur):
+        return False
+    write_json_file(path, cur + [dec])
+    return True
+
+
+def maybe_proposal_morning(rr: dict, today: dt.date) -> bool:
+    """提案の予定の日から 7 日以内か(それより後は数えない。数えは重いので、明らかに違う朝は先に外す)"""
+    first = dt.date.fromisoformat(rr["提案の最初の日"])
+    if today < first:
+        return False
+    s = first + dt.timedelta(days=rr["提案の間隔の日"] * ((today - first).days // rr["提案の間隔の日"]))
+    return (today - s).days < 7
+
+
+def board_lines(col, today: dt.date, *, save: bool, data_dir: str = None, decisions_path: str = None,
+                state_path: str = None) -> list:
+    """予定カードの下の段に足す行(報告の朝・提案の朝だけ)。save = 本物の --apply(ファイルと判断を書く)。
+    思わぬ誤りでも board を止めない(1 行で知らせて記録に残す)"""
+    data_dir = data_dir or common.DATA_DIR
+    decisions_path = decisions_path or os.path.join(data_dir, "decisions.json")
+    state_path = state_path or os.path.join(data_dir, "today_pick.json")
+    out = []
+    try:
+        rr, plan_rules = load_rules(), board.load_rules()
+    except Exception:  # noqa: BLE001
+        import traceback
+        common.log("週の報告の表が読めません:\n" + traceback.format_exc())
+        return [REPORT_FAIL_LINE] if report_day_of(today) == today else []
+    until = min(today, board.anki_today(col)) - dt.timedelta(days=1)  # 写しで先の日を作る時、まだの日は数えない
+    if is_report_morning(rr, today):
+        try:
+            ensure_week_report(col, today, until, rr, plan_rules, save=save, data_dir=data_dir, state_path=state_path)
+            out.append(REPORT_LINE)
+        except Exception:  # noqa: BLE001
+            import traceback
+            common.log("週の報告が作れませんでした:\n" + traceback.format_exc())
+            out.append(REPORT_FAIL_LINE)
+    if maybe_proposal_morning(rr, today):
+        try:
+            line, due, _rows, f = proposal_report(col, today, rr, plan_rules)
+            rule = pick(rr, f) if due else None
+            if rule is not None:
+                dec = proposal_decision(rr, rule, f, today)
+                if save:
+                    if add_decision(decisions_path, dec):
+                        common.log(f"2 週の提案を判断に足しました: {dec['id']} {dec['question']}")
+                else:
+                    out.append("(写し)" + line)
+        except Exception:  # noqa: BLE001
+            import traceback
+            common.log("2 週の提案が作れませんでした:\n" + traceback.format_exc())
+            out.append("2 週の提案が作れませんでした(記録に残しました)")
+    return out
 
 
 def main() -> None:
