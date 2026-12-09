@@ -51,9 +51,9 @@
 // 同期データの分割保存(2026-08-05)。1キーの値が1セルの上限(50,000文字)を
 // 超えても書けるよう、B列以降へチャンクに分けて並べる。定数と分割・連結の
 // 処理そのものは sync.js が持つ(このファイルは Sheets API との入出力だけを担う)。
-import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261209c';
+import { splitIntoChunks, joinChunks, SYNC_MAX_CHUNKS } from './sync.js?v=20261209d';
 // 「予定と判断」の画面の受け渡し(_Coach)で、Web が書いてよいキー(2026-12-08)。
-import { COACH_WEB_KEYS, mergeCoachRaws } from './coach.js?v=20261209c';
+import { COACH_WEB_KEYS, mergeCoachRaws } from './coach.js?v=20261209d';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
