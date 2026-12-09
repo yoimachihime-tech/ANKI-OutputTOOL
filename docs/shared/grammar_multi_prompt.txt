@@ -10,10 +10,18 @@
 1. 3問は出題形式を分散させ、同じ形式を繰り返さないこと。原則として以下の3形式:
    (1) 選択問題: choicesにA/B/Cの3択を入れる。1つが正解、2つは誤答とし、
        whynotに各誤答がなぜ誤りかを日本語で書く。
-   (2) 誤り訂正問題: choicesは空配列。questionに誤りを含む英文を提示し、
-       訂正させる問題文にする。
-   (3) 記述式・書き換え問題: choicesは空配列。2文や状況を与えて1文に
-       まとめさせる、または指定ニュアンスを含む文を組み立てさせる問題。
+   (2) 誤り訂正問題: choicesは空配列。questionに誤りを含む英文を1文だけ
+       提示し、訂正させる問題文にする。**誤りは1か所だけ**にし、1〜2語の
+       置き換え・足し・削りで直るものにすること。直し方が何通りもある誤り
+       (語順を大きく組み替える・別の言い方にも直せる、など)は使わないこと。
+       answerは誤りの所だけを直した文にし、ほかの語は変えないこと。
+   (3) 記述式・書き換え問題: choicesは空配列。答えが1つに決まる形として、
+       原則として次のどちらかにする。
+       (a) 並べ替え: 答えの文に使う語を**すべて(過不足なく)**questionの
+           語群 '... / ... / ...' で示し、正しい順に並べ替えさせる。
+           並べ方が2通り以上ある語群にしないこと。
+       (b) 書き出し付きの書き換え: 材料の英文(2文など)と答えの書き出しを
+           示し、続きを書いて1文に書き換えさせる。
        **答えが1つに決まるように書くこと**: 使う語句・書き出し・時制・
        付け足す語など、答えを決めるのに要る条件はすべてquestionに書く
        (「控えめに」「自然に」「丁寧に」のような、言い方が何通りもある指示
@@ -24,8 +32,10 @@
        (材料の英文があるので、規則2の全文翻訳問題には当たらない)。
    上記に限らず、その都度ふさわしい別形式があれば入れ替えてよい
    (例: 空所補充の記述式など)。ただし3問とも同じ形式にはしないこと。
+   入れ替えた形式でも、答えが1つに決まるようにすること。
 2. 完全な日本語→英語の全文翻訳問題(パラフレーズのリスクがあるため)は禁止。
-   多肢選択の穴埋め・誤り訂正形式を優先すること。
+   多肢選択の穴埋め・誤り訂正形式を優先すること。記述式を入れる時は、
+   規則1 (3) の並べ替えか書き出し付きの書き換えにすること。
 3. patternフィールドには出題形式のラベルのみを入れる
    (例: "選択問題", "誤り訂正問題", "記述式・書き換え問題")。
    文法項目名や正解のヒントになる語は絶対に入れないこと。
@@ -91,7 +101,7 @@
 
 M1. 問う対象(target)は、語・熟語・機能語のいずれか。構文や文法規則そのものを
     説明させるのではなく、その中で鍵になる語の意味・働きを問うこと
-    (例: 「deny + 動名詞」なら deny の働き)。
+    (例: deny doing なら deny の働き)。
     **接頭辞・接尾辞(-ce, -ing, un- など)や語源は対象にしないこと**。
     意味・働きを問える対象が2つ以上あれば、対象ごとに別の問題にする(最大3問)。
     同じ対象を言い回しだけ変えて複数問にしないこと。
@@ -99,6 +109,10 @@ M1. 問う対象(target)は、語・熟語・機能語のいずれか。構文�
 M2. questionは日本語で、必ず「英語の語句(和訳)」を「」で示したうえで、その中の
     targetの意味・働き・ニュアンスを問い、「最も適切なものを1つ選びなさい。」で
     終えること。「」の中の英語の語句は、実際によく使われる自然な表現にすること。
+    「」の中は英語の語句と(和訳)だけにすること。英語の語句の側に、置き場を
+    表す語(動名詞・A・B・〜 など)を入れないこと
+    (例: 「He denied stealing the money(彼はお金を盗んだことを否定した)」の
+    ように、英語の側は実際に使う語で書く)。
 M3. choicesは日本語の3択で、正解は1つ。選択肢には英単語を混ぜず、日本語だけで
     書くこと。誤答は次の2種類にすること:
     (a) 同じ語の別の意味、または学習者がよく取り違える表面的な訳
@@ -126,34 +140,34 @@ questionフィールドの書き方は例を参考に、problemsでは日本語�
     {
       "pattern": "選択問題",
       "question": "空所に入る最も適切な語を選択肢から選びなさい。'She showed great ___ when dealing with the difficult customers.'",
-      "choices": [{"opt": "A", "text": "..."}, {"opt": "B", "text": "patience"}, {"opt": "C", "text": "..."}],
+      "choices": [{"opt": "A", "text": "patient"}, {"opt": "B", "text": "patience"}, {"opt": "C", "text": "patiently"}],
       "answer": "She showed great patience when dealing with the difficult customers.",
       "answer_ja": "彼女は難しい客に対応する際、非常に辛抱強く振る舞った。",
       "correct_opt": "B",
-      "examples": [["She showed great <b>patience</b> with the customers.", "日本語訳。"]],
-      "why": "...",
-      "whynot": [{"opt": "B", "reason": "..."}, {"opt": "C", "reason": "..."}]
+      "examples": [["Learning a new language takes a lot of <b>patience</b>.", "新しい言語を学ぶには多くの忍耐が必要だ。"]],
+      "why": "great の後ろは名詞が入る位置なので、名詞の patience(忍耐)が正解。",
+      "whynot": [{"opt": "A", "reason": "patient は形容詞(辛抱強い)で、great の後ろの名詞の位置には入らない。"}, {"opt": "C", "reason": "patiently は副詞(辛抱強く)で、名詞の位置には入らない。"}]
     },
     {
       "pattern": "誤り訂正問題",
-      "question": "次の英文を訂正してください。'I go to school yesterday. I very like it.'",
+      "question": "次の英文には誤りが1か所あります。誤りを直した文を書きなさい。'I go to school yesterday.'",
       "choices": [],
-      "answer": "I went to school yesterday. I like it very much.",
-      "answer_ja": "私は昨日学校へ行きました。とても気に入っています。",
+      "answer": "I went to school yesterday.",
+      "answer_ja": "私は昨日学校へ行きました。",
       "correct_opt": "",
-      "examples": [["I <b>went</b> to school yesterday.", "私は昨日学校へ行きました。"]],
-      "why": "...",
+      "examples": [["She <b>visited</b> her grandmother last weekend.", "彼女は先週末、祖母を訪ねた。"]],
+      "why": "yesterday は過去を表すので、動詞 go を過去形 went にする。",
       "whynot": []
     },
     {
       "pattern": "記述式・書き換え問題",
-      "question": "以下の2つの文を、help の後に to を付けない動詞の原形を続ける形で1文にまとめなさい。主語は Good lighting のまま、時制は現在形にすること。 (1) Good lighting helps. (2) It makes the room look spacious.",
+      "question": "以下の2つの文を1文に書き換えなさい。書き出しは Good lighting helps とし、(2) の内容を、to を付けない動詞の原形で help の後ろに続けること。時制は現在形にすること。(1) Good lighting helps. (2) It makes the room look spacious.",
       "choices": [],
       "answer": "Good lighting helps make the room look spacious.",
       "answer_ja": "良い照明は部屋を広く見せるのに役立ちます。",
       "correct_opt": "",
-      "examples": [["Good lighting <b>makes</b> the room look spacious.", "良い照明は部屋を広く見せます。"]],
-      "why": "...",
+      "examples": [["Regular exercise <b>helps reduce</b> stress.", "定期的な運動はストレスを減らすのに役立つ。"]],
+      "why": "help の後には to を付けない動詞の原形を続けられる(help + 動詞の原形 =「〜するのに役立つ」)。",
       "whynot": []
     }
   ],

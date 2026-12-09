@@ -28,7 +28,14 @@ const RAW_NOTES = [
     // 2026-08-21: 学習対象語を <b> で囲む形式(穴埋めカードの空所になる)。
     examples: [['She has a lot of <b>patience</b>.', '彼女は忍耐力がある。']],
     why: '空所は名詞が入る位置です。',
-    whynot: [{ opt: 'A', reason: 'patient は形容詞または名詞(患者)。' }, { opt: 'C', reason: 'patiently は副詞。' }],
+    // 2026-12-09: 正解(B)の記号を含む whynot(共有プロンプトの見本が正解 B なのに
+    // whynot を B と C にしていたのと同じ形)。記号は小文字・前後の空白入りでも
+    // 正解と同じとみなして外すこと(Python版・Web版とも)。
+    whynot: [
+      { opt: 'A', reason: 'patient は形容詞または名詞(患者)。' },
+      { opt: ' b ', reason: 'patience は名詞なので誤り。' },
+      { opt: 'C', reason: 'patiently は副詞。' },
+    ],
   },
   {
     pattern: '誤り訂正問題',
@@ -274,6 +281,18 @@ const check = (cond, okMsg, ngMsg) => {
   if (cond) console.log(`  ✅ ${okMsg}`);
   else { console.error(`❌ ${ngMsg}`); failures += 1; }
 };
+{
+  // 3問の選択問題: 正解の記号の whynot は外し、誤答(A・C)の理由は残す(2026-12-09)。
+  const sel = actual.find((it) => it.pattern === '選択問題');
+  const pySel = expected.find((it) => it.pattern === '選択問題');
+  for (const [name, it] of [['web', sel], ['python', pySel]]) {
+    check(it && !it.whynot.includes('(b)') && !it.whynot.includes('(B)')
+      && !it.whynot.includes('patience は名詞なので誤り')
+      && it.whynot.includes('(A)') && it.whynot.includes('(C)'),
+      `${name}: 選択問題の誤答の理由から正解(B)の項目を外し、A・C は残す`,
+      `${name}: whynot に正解の記号が残っている/誤答が消えた: ${it && it.whynot}`);
+  }
+}
 const meaningItems = actual.filter((it) => it.pattern === '意味・本質問題');
 check(actual.length === 6 && meaningItems.length === 3,
   '意味・本質問題は使えるものだけ・最大3問が残る(3問+3問=6件)',

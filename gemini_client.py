@@ -1044,6 +1044,22 @@ def _parse_grammar_multi_response(text: str):
     return [], []
 
 
+def _drop_correct_whynot(whynot: list, correct_opt: str) -> list:
+    """誤答の理由(whynot)から、正解の記号の項目を外す(2026-12-09追加)。
+
+    共有プロンプトの規則10は「各誤答について」と頼むが、見本の取り違え
+    (正解Bなのに whynot が B と C)と同じ形で、正解の記号に「誤り」の理由が
+    付いて返ることがあった。カードの裏に「(B) …だから誤り」と正解が誤りの
+    ように並ぶのを防ぐ。**docs/lib/gemini.js の dropCorrectWhynot() と同じ
+    動きにすること**(記号は前後の空白を除き大文字にそろえて比べる)。
+    correct_opt が空(選択問題以外)なら何もしない。"""
+    correct = str(correct_opt or "").strip().upper()
+    if not correct:
+        return list(whynot or [])
+    return [w for w in (whynot or [])
+            if str((w or {}).get("opt") or "").strip().upper() != correct]
+
+
 def build_grammar_multi_items(problems: list, meaning: list, question: str, batch_key: str) -> list:
     """Geminiの応答(3問+意味・本質問題)を、grammar_multi_builder.build_deck()に
     そのまま渡せるitemのリストにする。通信を伴わない後処理だけを行う
@@ -1053,7 +1069,7 @@ def build_grammar_multi_items(problems: list, meaning: list, question: str, batc
     items = []
     for i, note in enumerate(notes):
         choices = note.get("choices") or []
-        whynot = note.get("whynot") or []
+        whynot = _drop_correct_whynot(note.get("whynot") or [], note.get("correct_opt", ""))
         examples = [tuple(ex) for ex in note.get("examples", [])]
         items.append({
             "pattern": note.get("pattern", ""),

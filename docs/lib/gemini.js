@@ -16,7 +16,7 @@
 
 import {
   recordRequest, learnDailyQuotaLimit, usageSummary, quotaDateString,
-} from './quota.js?v=20261209d';
+} from './quota.js?v=20261209e';
 
 const ENDPOINT_TMPL =
   'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
@@ -864,6 +864,19 @@ function parseGrammarMultiResponse(text) {
 }
 
 /**
+ * gemini_client._drop_correct_whynot() と同一(2026-12-09追加)。誤答の理由から
+ * 正解の記号の項目を外す(正解が「誤り」のようにカードの裏へ並ぶのを防ぐ)。
+ * 記号は前後の空白を除き大文字にそろえて比べる。correct_opt が空
+ * (選択問題以外)なら何もしない。
+ */
+function dropCorrectWhynot(whynot, correctOpt) {
+  const correct = String(correctOpt || '').trim().toUpperCase();
+  const list = Array.isArray(whynot) ? whynot : [];
+  if (!correct) return [...list];
+  return list.filter((w) => String((w || {}).opt || '').trim().toUpperCase() !== correct);
+}
+
+/**
  * gemini_client.build_grammar_multi_items() と同一。Geminiの応答(3問+
  * 意味・本質問題)を item のリストにする(通信を伴わない後処理だけ)。
  */
@@ -872,7 +885,7 @@ export function buildGrammarMultiItems({ problems, meaning, question, batchKey }
   const notes = [...(problems || []), ...meaningNotes(meaning, batchKey)];
   return notes.map((note, i) => {
     const choices = note.choices || [];
-    const whynot = note.whynot || [];
+    const whynot = dropCorrectWhynot(note.whynot || [], note.correct_opt || '');
     const examples = (note.examples || []).map((ex) => [ex[0], ex[1]]);
     return {
       pattern: note.pattern || '',
