@@ -22,27 +22,43 @@ FIELDS = (["Key", "Kind", "Why", "Detail", "Source"]
           + ["Extra1", "Extra2"])
 FORM_LABEL = {"discriminate": "見分ける", "blank": "穴", "say": "場面で言う", "meaning": "意味"}
 
-CSS = """.card{font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:19px;line-height:1.6;text-align:left;padding:12px}
-.wk .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:9px;background:#e7eefc;color:#2f5bb7;margin-right:6px}
-.night_mode .wk .tag{background:#23324d;color:#a9c4ff}
-.wk .ja{margin:8px 0;opacity:.85}
-.wk .en{font-size:21px;margin:8px 0}
-.wk .opts{margin:6px 0 0 0;padding:0;list-style:none}
-.wk .opts li{margin:4px 0}
-.wk .hint{font-size:14px;opacity:.7}
-.wk .topics li{display:none}
+# 見た目は紺の形 B+C(01・02 の「母艦 物語 v1 / 声 v2」と同じ色・札・箱。03 の札の色は桃)。いつも紺の地
+# (2026-12-09 のユーザーの決め card-2。DESIGN.md の「今あるカードの見た目と出し方の改修」)。
+# この CSS の持ち主はここ = 取り込みのたびに型ごと上書きされるので、coach/card_look.json はここを読むだけ(二重に持たない)
+CSS = """.card{font-family:-apple-system,"Helvetica Neue","Hiragino Sans","Noto Sans JP",sans-serif;font-size:18px;line-height:1.6;text-align:left;padding:10px 4px 24px;color:#e8eefa;background:#0f1626}
+.nightMode.card,.night_mode.card,.nightMode .card,.night_mode .card{color:#e8eefa;background:#0f1626}
+.wk{--ac:#ff9db0;max-width:560px;margin:0 auto}
+.wk .tag{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:12px;background:var(--ac);color:#0f1626;margin:0 6px 6px 0}
+.wk .tag+.tag{background:transparent;border:1px solid #3d5a8a;color:#9fb0cc;font-weight:400}
+.nightMode .wk .tag,.night_mode .wk .tag{background:var(--ac);color:#0f1626}
+.nightMode .wk .tag+.tag,.night_mode .wk .tag+.tag{background:transparent;color:#9fb0cc}
+.wk .ja{margin:14px 0 6px;font-size:15px;color:#9fb0cc}
+.wk .en{font-size:20px;line-height:1.5;margin:8px 0;background:#16203a;border-radius:18px;padding:14px 16px}
+.wk .en b{color:var(--ac)}
+.wk .opts{margin:10px 0 0 0;padding:0;list-style:none}
+.wk .opts li{margin:8px 0;border:1px solid #3d5a8a;border-radius:14px;padding:10px 14px;font-size:18px}
+.wk .hint{font-size:13px;color:#9fb0cc;margin-top:8px}
+.wk .topics{margin:6px 0;padding:0;list-style:none}
+.wk .topics li{display:none;background:#16203a;border-radius:16px;padding:12px 14px;border-left:4px solid var(--ac)}
 .wk .topics li:first-child{display:list-item}
 .wk .topics.js li,.wk .topics.js li:first-child{display:none}
 .wk .topics.js li.on{display:list-item}
-.wk .ans{font-size:21px;font-weight:bold;margin:6px 0}
-.wk .why{margin:6px 0}
-.wk details{margin-top:8px;font-size:15px}
-.wk .src{font-size:12px;opacity:.6;margin-top:10px}
-.wk .check{font-size:15px}
+.wk .ans{font-size:26px;font-weight:700;margin:6px 0;color:var(--ac)}
+.wk .why{margin:14px 0 6px;border-left:4px solid var(--ac);background:#16203a;border-radius:0 14px 14px 0;padding:10px 14px;font-size:15px}
+.wk details{margin-top:10px;font-size:14px;color:#9fb0cc}
+.wk details summary{color:var(--ac);padding:6px 0}
+.wk .src{font-size:12px;color:#9fb0cc;opacity:.8;margin-top:12px}
+.wk .check{font-size:14px;color:#c9d6ee;padding-left:1.2em}
 .wk .bk{display:flex;flex-direction:column}
-.wk .bk .say{order:1;font-size:19px;overflow-wrap:anywhere}
+.wk .bk .say{order:1;font-size:19px;overflow-wrap:anywhere;background:#173049;border-radius:18px;padding:12px 14px;margin:8px 0}
 .wk .bk .more{order:2}
-.wk,.wk div{overflow-wrap:anywhere;max-width:100%}"""
+.wk .bk .more .en{font-size:17px;background:transparent;border:1px solid #263350}
+.wk,.wk div{overflow-wrap:anywhere;max-width:100%}
+hr#answer{border:none;border-top:1px solid #263350;margin:16px 0}
+.replay-button svg{width:34px;height:34px}
+.replay-button svg circle{fill:#ff9db0;stroke:none}
+.replay-button svg path{fill:#0f1626}
+.btnrule{color:#9fb0cc}"""
 
 # お題を日替わりで 1 つ出す(JS が動かなければ CSS で 1 つ目)
 # 話題の切り替えは Anki の 1 日(その土地の朝 4 時)で。前は UTC の日 = 日本では朝 9 時、勉強の途中で変わった(2026-12-09 の総点検)

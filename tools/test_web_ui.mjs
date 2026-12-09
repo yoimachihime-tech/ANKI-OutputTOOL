@@ -1106,10 +1106,11 @@ if (dialogOpened) {
   // 仮レンダリングしたもの(showShuujukuPreview)。esc()はhtml.escape(s, quote=False)
   // 相当なのでアポストロフィはエスケープされない("doesn't"のまま)。
   if (srcdoc.includes("doesn't")) {
-    if (srcdoc.includes('deck-title') && srcdoc.includes('group-card')) {
-      ok('カードテンプレート相当のHTML(deck-title・group-card)でレンダリングされた');
+    // 2026-12-09〜: 習熟用は紺の形 B+C(表 = 型と日本語・裏 = 英文と音声の 2 週の試し。coach/DESIGN.md)
+    if (srcdoc.includes('mk r02') && srcdoc.includes('class="pat"')) {
+      ok('カードテンプレート相当のHTML(mk r02・pat)でレンダリングされた');
     } else {
-      fail('プレビューHTMLにdeck-title/group-cardが含まれない');
+      fail('プレビューHTMLにmk r02/patが含まれない');
     }
   } else {
     fail('プレビュー内容が想定と異なる');

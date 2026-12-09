@@ -40,6 +40,8 @@
 # 「表裏同一・出題形式にしない」ルールはクイズ形式ではなく、
 # 表示された内容をそのまま音読して練習するためのルール。
 # 答えを隠す・当てさせる設計は一切しないこと。
+# ※ 2026-12-09〜12-23 はユーザーの決め(card-4)で、この決まりを 2 週だけ外して
+#    「表 = 型と日本語 → 英語で言う、裏 = 英文と音声」を試している(下の BASE_CSS の上の注を参照)。
 #
 # 入口は2つ、どちらもこのファイルのbuild_deck()を使う:
 #   a) 直接チャット入力(PDF・質問・表現などをAIが都度items化)
@@ -98,132 +100,71 @@ FIELD_NAMES = [name for name, _key in FIELD_ITEM_KEYS]
 # ソート列が全部同じ文字列になってしまう。
 SORT_FIELD_INDEX = FIELD_NAMES.index("Num")
 
-BASE_CSS = r"""
-.card {
-    font-family: -apple-system, "Helvetica Neue", Arial, "Hiragino Sans", sans-serif;
-    font-size: 18px; line-height: 1.6; text-align: left; color: #1a1a1a;
-    background-color: #ffffff; padding: 16px;
-}
-.night_mode.card { color: #e6e6e6; background-color: #2f2f31; }
-*, *::before, *::after { box-sizing: border-box; }
+# 見た目は紺の形 B+C(01・02 の「母艦 物語 v1 / 声 v2」と同じ色・札・箱。02 の札の色は橙)。いつも紺の地。
+# 2026-12-09 のユーザーの決め card-4(coach/DESIGN.md の「今あるカードの見た目と出し方の改修」):
+# 2 週だけ(12/10〜12/23)「表 = 型と日本語 → 英語で言う、裏 = 英文と音声」を試す。表に音声は置かない
+# (音声と隠したい答えを同じ面に出さない)。12/24 に「難しい」の割合・1 枚の秒で、続けるか戻すかを判断に出す。
+# 戻す時は、本物の帳の型を coach/card_look.py --revert で戻し、ここの BASE_CSS・FRONT_TMPL・BACK_TMPL を
+# この試しの前の版(git の履歴。表裏同一の「Read it aloud!」の形)へ戻す(ここだけ戻すと、次の取り込みで試しの形に戻るため)。
+# 本物の帳の型は coach/card_look.json がここを読んで書く(二重に持たない)。
+BASE_CSS = """.card{font-family:-apple-system,"Helvetica Neue","Hiragino Sans","Noto Sans JP",sans-serif;font-size:17px;line-height:1.6;color:#e8eefa;background:#0f1626;text-align:left;padding:10px 4px 24px}
+.nightMode.card,.night_mode.card,.nightMode .card,.night_mode .card{color:#e8eefa;background:#0f1626}
+.mk{--ac:#7cc4ff;--ink:#0f1626;max-width:560px;margin:0 auto}
+.mk.r02{--ac:#ffb454}
+.mk .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:8px}
+.mk .tag{font-size:12px;font-weight:700;border-radius:12px;padding:3px 10px;color:var(--ink);background:var(--ac)}
+.mk .wk{font-size:13px;color:#9fb0cc}
+.mk .panel{border-radius:20px;background:#16203a;padding:14px 16px;margin:14px 0}
+.mk .pat{font-size:21px;font-weight:700;color:var(--ac)}
+.mk .tr{font-size:14px;color:#9fb0cc;margin-top:6px}
+.mk .lbl{font-size:12px;color:#9fb0cc;margin:0 0 6px}
+.mk .ex{font-size:18px;line-height:1.55}
+.mk .sayja{display:flex;gap:10px;align-items:flex-start;background:#16203a;border-radius:16px;padding:12px 14px;margin:8px 0;font-size:17px}
+.mk .sayrow{background:#16203a;border-radius:16px;padding:12px 14px;margin:8px 0}
+.mk .sayrow .ex{display:flex;gap:10px;align-items:flex-start}
+.mk .sayrow .ex br{display:none}
+.mk .sayja i,.mk .sayrow i{font-style:normal;flex-shrink:0;width:24px;height:24px;border-radius:12px;background:var(--ac);color:var(--ink);font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.mk .note{border-left:4px solid var(--ac);background:#16203a;border-radius:0 14px 14px 0;padding:10px 14px;margin:14px 0;font-size:15px}
+.mk .hint{font-size:13px;color:#9fb0cc;margin-top:14px}
+.mk .au{text-align:center;margin:6px 0}
+.mk mark{background:#3a2c12;color:#ffd08a;border-radius:4px;padding:0 3px}
+.mk u{text-decoration-color:var(--ac)}
+.mk hr,hr#answer{border:none;border-top:1px solid #263350;margin:16px 0}
+.replay-button svg{width:30px;height:30px}
+.replay-button svg circle{fill:#ffb454;stroke:none}
+.replay-button svg path{fill:#0f1626}
+.btnrule{color:#9fb0cc}"""
 
-.deck-title { font-size: 15px; font-weight: 700; color:#6b7280; margin-bottom: 10px; }
-.night_mode .deck-title { color:#b0b3ba; }
-
-.group-card { margin: 14px 0; padding: 16px; border-radius: 14px; border: 1px solid #e5e7eb; background:#ffffff; }
-.night_mode .group-card { background:#3a3a3d; border-color:#55565c; }
-
-.group-num { display:inline-flex; align-items:center; justify-content:center; min-width:30px; height:30px; padding:0 8px;
-  border-radius: 9px; background:#ede9fe; color:#534ab7; font-weight:800; font-size:15px; margin-bottom:8px; }
-.night_mode .group-num { background:#4b4470; color:#c9c2f7; }
-
-.base-box { background:#f5f6f8; border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
-.night_mode .base-box { background:#26262a; }
-.base-row { display:flex; align-items:center; gap:8px; }
-.base-en { font-size: 20px; font-weight: 800; color:#1e3a8a; }
-.night_mode .base-en { color:#8ab4f8; }
-.base-sep { border-top: 1px dashed #c7cad1; margin: 6px 0; }
-.night_mode .base-sep { border-top-color:#55565c; }
-.base-jp { font-size: 14px; color:#374151; }
-.night_mode .base-jp { color:#cbd5e1; }
-
-.para-label { font-size: 13px; font-weight: 800; color:#9333ea; margin: 4px 0 8px; border-bottom:1px solid #ecdcfb; padding-bottom:4px;}
-.night_mode .para-label { color:#c893f5; border-bottom-color:#4a3a5a; }
-
-.ex-block { margin: 6px 0 12px; }
-.para-item { display:flex; align-items:center; gap:10px; background:#f5f6f8; border-radius: 10px; padding: 8px 12px; margin: 0; }
-.night_mode .para-item { background:#26262a; }
-.para-arrow { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%;
-  background:#111827; color:#fff; font-size:12px; flex-shrink:0; }
-.night_mode .para-arrow { background:#e6e6e6; color:#2f2f31; }
-.para-num { font-family: monospace; font-weight:700; color:#111827; font-size:14px; flex-shrink:0; }
-.night_mode .para-num { color:#e6e6e6; }
-.para-text { font-weight: 700; color:#0b3d91; font-size:17px; flex:1; }
-.night_mode .para-text { color:#bcdcff; }
-
-.ex-jp { font-size: 14px; color:#374151; margin: 4px 0 0 14px; }
-.night_mode .ex-jp { color:#cbd5e1; }
-
-.base-en mark, .base-jp mark, .para-text mark, .ex-jp mark {
-  background:#cfe6ff; color:#0b3d91; border-radius:4px; padding:1px 4px; font-weight:800; }
-.night_mode .base-en mark, .night_mode .base-jp mark,
-.night_mode .para-text mark, .night_mode .ex-jp mark { background:#274a72; color:#bcdcff; }
-.base-en u, .base-jp u { text-decoration-color:#534ab7; }
-
-.tts-btn { flex-shrink:0; }
-
-.tip-box { display:flex; align-items:flex-start; gap:10px; margin-top: 12px; padding: 10px; border-radius: 12px; border:1px solid #e5e7eb; }
-.night_mode .tip-box { border-color:#55565c; }
-.tip-avatar { width:34px; height:34px; border-radius:50%; border:1px solid #d1d5db; flex-shrink:0;
-  display:flex; align-items:center; justify-content:center; font-size:16px; background:#fff; }
-.night_mode .tip-avatar { background:#3a3a3d; border-color:#55565c; }
-.tip-bubble { background:#2563eb; color:#ffffff; border-radius: 14px; padding: 10px 14px; font-size: 14px; line-height:1.6; }
-
-/* 出典表示(参照元の120選ノートタイプには無い、習熟用だけの追加分)。 */
-.source-tag { font-size: 11px; color:#9ca3af; margin-top: 10px; text-align: right; }
-.night_mode .source-tag { color:#7c8087; }
-
-.all-audio { display:flex; align-items:center; gap:10px; margin-top: 14px; padding: 8px 12px;
-  border-radius: 10px; background:#f5f6f8; font-size: 13px; color:#6b7280; }
-.night_mode .all-audio { background:#26262a; color:#b0b3ba; }
-.all-audio-label { flex-shrink:0; font-weight:700; }
-
-@media (max-width: 480px) {
-  .card { padding: 6px 8px; font-size: 16px; }
-  .group-card { padding: 10px; margin: 8px 0; border-radius: 10px; }
-  .base-en { font-size: 17px; }
-  .para-text { font-size: 15px; }
-  .ex-jp { font-size: 13px; }
-  .tip-bubble { font-size: 13px; }
-}
-
-/* --- 再生ボタンを行の左端に固定（本文の折り返しを壊さない） --- */
-.para-item { display: block; position: relative; padding: 8px 12px 8px 48px; }
-.para-item .para-arrow { display: none; }
-.para-text { display: inline; }
-.base-row { position: relative; }
-.base-en { display: inline; }
-.para-item br, .base-row br { display: none; }
-.para-item a, .base-row a { position: absolute; left: 10px; top: 50%;
-  transform: translateY(-50%); line-height: 0; }
-.para-item a svg, .base-row a svg { width: 28px; height: 28px; }
-/* 音声が無い行は左の余白を詰める（:has 未対応環境ではこの2行が無視される） */
-.para-item:not(:has(a)) { padding-left: 12px; }
-.base-row:has(a) { padding-left: 42px; }
-"""
+_HEAD = ('<div class="hd"><span class="tag">02 声に出す · 言ってから確かめ</span>'
+         '<span class="wk">{{DeckTitle}} No.{{Num}}</span></div>')
+_PATTERN = '<div class="panel"><div class="pat">{{I1PatternEN}}</div><div class="tr">{{I1PatternJP}}</div></div>'
 
 
-def _example_block(n: int) -> str:
-    """例文1件分のテンプレート断片。英文フィールドが空なら和訳ごと省略する
-    (参照元の120選ノートタイプと同じ `{{#I1ExnEN}}` 条件分岐)。"""
-    return (
-        f'{{{{#I1Ex{n}EN}}}}<div class="ex-block">'
-        f'<div class="para-item"><span class="para-arrow">&#10148;</span>'
-        f'<span class="para-text">{{{{I1Ex{n}EN}}}}</span></div>'
-        f'<div class="ex-jp">{{{{I1Ex{n}JP}}}}</div>'
-        f'</div>{{{{/I1Ex{n}EN}}}}'
-    )
+def _example_front(n: int) -> str:
+    """表の例文 1 件 = 日本語だけ(英文の欄は条件にだけ使い、表に出さない)。"""
+    return (f'{{{{#I1Ex{n}EN}}}}<div class="sayja"><i>{n}</i><span>{{{{I1Ex{n}JP}}}}</span></div>'
+            f'{{{{/I1Ex{n}EN}}}}')
+
+
+def _example_back(n: int) -> str:
+    """裏の例文 1 件 = 英文(音声つき)と日本語。英文の欄が空なら和訳ごと省く。"""
+    return (f'{{{{#I1Ex{n}EN}}}}<div class="sayrow"><div class="ex"><i>{n}</i><span>{{{{I1Ex{n}EN}}}}</span></div>'
+            f'<div class="tr">{{{{I1Ex{n}JP}}}}</div></div>{{{{/I1Ex{n}EN}}}}')
 
 
 FRONT_TMPL = (
-    '<div class="deck-title">{{DeckTitle}} &nbsp;No.{{Num}}</div>'
-    '<div class="group-card">'
-    '<div class="group-num">{{I1Badge}}</div>'
-    '<div class="base-box">'
-    '<div class="base-row"><div class="base-en">{{I1PatternEN}}</div></div>'
-    '<div class="base-sep"></div>'
-    '<div class="base-jp">{{I1PatternJP}}</div>'
-    '</div>'
-    '<div class="para-label">&#10548; Read it aloud!</div>'
-    + "".join(_example_block(n) for n in range(1, MAX_EXAMPLES + 1))
-    + '{{#I1Tip}}<div class="tip-box"><div class="tip-avatar">&#128100;</div>'
-    '<div class="tip-bubble">{{I1Tip}}</div></div>{{/I1Tip}}'
-    '{{#Source}}<div class="source-tag">{{Source}}</div>{{/Source}}'
-    '</div>'
-    '{{#AllAudio}}<div class="all-audio">'
-    '<span class="all-audio-label">&#127911; 通し音声</span>{{AllAudio}}</div>{{/AllAudio}}'
+    '<div class="mk r02">' + _HEAD + _PATTERN
+    + '<div class="lbl">この型で、英語で言う</div>'
+    + "".join(_example_front(n) for n in range(1, MAX_EXAMPLES + 1))
+    + '<div class="hint">声に出して言えたら裏へ。裏で音声に重ねてもう 1 回。</div></div>'
 )
-BACK_TMPL = "{{FrontSide}}"  # 表裏同一内容(クイズ化しない)
+BACK_TMPL = (
+    '<div class="mk r02">' + _HEAD + _PATTERN + '<hr id="answer">'
+    + "".join(_example_back(n) for n in range(1, MAX_EXAMPLES + 1))
+    + '{{#I1Tip}}<div class="note">{{I1Tip}}</div>{{/I1Tip}}'
+    '{{#Source}}<div class="hint">{{Source}}</div>{{/Source}}'
+    '{{#AllAudio}}<div class="au">{{AllAudio}}</div>{{/AllAudio}}</div>'
+)
 
 SHUUJUKU_MODEL = genanki.Model(
     MODEL_ID,

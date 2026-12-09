@@ -53,6 +53,22 @@ def copy(src, name):
     shutil.copy2(src, dst)
     if os.path.exists(src + "-wal"):
         shutil.copy2(src + "-wal", dst + "-wal")
+    # 写しの中だけ、デッキの今日の数えを 0 に戻す(本物でその日 04 を学び終えると「04 の今日の新規」が 0 になり
+    # 落ちたため。test_deck_limits.copy と同じ。2026-12-09 昼)
+    from anki.collection import Collection
+    col = Collection(dst)
+    try:
+        for d_ in col.decks.all_names_and_ids():
+            deck = col.decks.get(d_.id)
+            changed = False
+            for k in ("newToday", "revToday", "lrnToday", "timeToday"):
+                if k in deck and deck[k][1]:
+                    deck[k] = [deck[k][0], 0]
+                    changed = True
+            if changed:
+                col.decks.save(deck)
+    finally:
+        col.close(downgrade=False)
     return dst
 
 

@@ -64,6 +64,21 @@ def copy(src, name):
     shutil.copy2(src, dst)
     if os.path.exists(src + "-wal"):
         shutil.copy2(src + "-wal", dst + "-wal")
+    # 写しの中だけ、今日もう学んだ数(デッキの今日の数え)を 0 に戻す = その日に本物でどれだけ学んだかに
+    # 左右されずに「押した時に出る新規」を比べられる(2026-12-09 昼:04 を学び終えた後の写しで 9 が落ちた)
+    col = Collection(dst)
+    try:
+        for d in col.decks.all_names_and_ids():
+            deck = col.decks.get(d.id)
+            changed = False
+            for k in ("newToday", "revToday", "lrnToday", "timeToday"):
+                if k in deck and deck[k][1]:
+                    deck[k] = [deck[k][0], 0]
+                    changed = True
+            if changed:
+                col.decks.save(deck)
+    finally:
+        col.close(downgrade=False)
     return dst
 
 
