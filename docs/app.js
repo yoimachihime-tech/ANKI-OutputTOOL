@@ -28,22 +28,22 @@ import {
 // 2026-10-05: lib/tts.js も Gemini TTS のために gemini.js を import するように
 // なった。**tts.js 側の `?v=` と必ず同じ値にすること**(URLが違うと同じ
 // モジュールが2つ読み込まれる)。
-} from './lib/gemini.js?v=20261209b';
+} from './lib/gemini.js?v=20261209c';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21: 一括出力タブのために buildApkg を複数種別対応にしたため、
 // 古い apkg.js が使われると groups 指定が無視されてしまう)。
 // apkg.js は app.js からしか import されていない。
-import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261209b';
+import { buildApkg, fieldsFromItem } from './lib/apkg.js?v=20261209c';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-20: 習熟用のフィールド構成をv2へ変えた際、ここが無かったために
 // ブラウザが古い lib/shuujuku.js を読み続け、旧Num/Content形式のカードが
 // 出力され続けた)。shuujuku.js は app.js からしか import されていない。
 import {
   buildFieldsReadyItem, buildFieldsReadyItems, getNextNum, advanceNextNum,
-} from './lib/shuujuku.js?v=20261209b';
+} from './lib/shuujuku.js?v=20261209c';
 import {
   getNextDue, setNextDue, advanceNextDue, DUE_COUNTER_KEYS,
-} from './lib/dueCounter.js?v=20261209b';
+} from './lib/dueCounter.js?v=20261209c';
 // `?v=` を付ける理由と注意点は、下の './lib/sheets.js?v=...' のコメントを参照
 // (2026-08-21に付けた。読み上げテキストの組み立てを変えたため、古い tts.js を
 //  掴んだままだと「Ex1.」等が読み上げに残り続ける。tts.js を import している
@@ -54,7 +54,7 @@ import {
   listCloudVoices, PREBUILT_VOICES, prebuiltVoiceLabel, chirp3VoiceName, languageCodeFromVoiceName,
   GEMINI_TTS_MODELS, DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, DEFAULT_CLOUD_VOICE,
   geminiTtsSupportsStyle, TTS_ENGINE_GEMINI, TTS_ENGINE_CLOUD, DEFAULT_TEST_TEXT,
-} from './lib/tts.js?v=20261209b';
+} from './lib/tts.js?v=20261209c';
 import {
   getAccessToken, clearAccessToken, signOut, isSignedIn,
   beginAuthCodeFlow, completeAuthCodeFlowIfReturning,
@@ -64,23 +64,23 @@ import {
 // 更新しないため、これが無いとブラウザが古い lib/sheets.js を使い続ける。
 // **他から import されていないモジュールにだけ付けること**——同じモジュールを
 // 別々のURLで読むと実体が2つでき、ここでは accessToken などの状態が二重になる。
-} from './lib/sheets.js?v=20261209b';
-import * as dailyconv from './lib/dailyconv.js?v=20261209b';
+} from './lib/sheets.js?v=20261209c';
+import * as dailyconv from './lib/dailyconv.js?v=20261209c';
 import {
   getAllUsage, getUsage, usageSummary, clearCounts, clearLearnedLimits,
-} from './lib/quota.js?v=20261209b';
+} from './lib/quota.js?v=20261209c';
 import {
   newSyncId, ensureItemIds, mergeStock, capacityPercent, parseIdArray,
   exceedsSyncLimit, SYNC_VALUE_LIMIT, CAPACITY_WARN_PERCENT, pruneTombstoneIds,
   isUnreadableJsonArray,
-} from './lib/sync.js?v=20261209b';
+} from './lib/sync.js?v=20261209c';
 // 「予定と判断」の画面(2026-12-08追加)。coach.js は lib/sheets.js からも
 // import されるので、**そちらの `?v=` と必ず同じ値にすること**。
 import {
   parseCoachState, hasPcData, isPcDecision, parseAnswers, parseCalendar, setAnswer, applyCalendarChange,
   pruneAnswers, pruneCalendar,
   coachToday, calendarDays, shortDate, formatAt, isStale, kindLabel, plannedMinutes,
-} from './lib/coach.js?v=20261209b';
+} from './lib/coach.js?v=20261209c';
 
 /**
  * いまの画面が「ツール」(カードを作るタブ)か(2026-12-08追加)。
@@ -5361,12 +5361,15 @@ function openCardPreview(title, def, values) {
   // 裏面の {{FrontSide}} は空にして展開する(2026-10-26)。プレビューは
   // 「表面 / 区切り線 / 裏面」と並べて見せるので、裏面にも表面を入れると
   // 表面が2回続けて表示されていた。
+  // 裏面が {{FrontSide}} を使わず頭(札・型など)を自分でもう一度書く型(習熟用など)は、
+  // 表面と同じ頭が2回並んでいた(2026-12-09)。表面と同じ先頭の部分だけ裏面から外す。
   const cards = tmpls
-    .map((tmpl) => ({
-      name: tmpl.name,
-      front: renderTemplate(tmpl.qfmt, values),
-      back: renderTemplate(tmpl.afmt, values, ''),
-    }))
+    .map((tmpl) => {
+      const front = renderTemplate(tmpl.qfmt, values);
+      let back = renderTemplate(tmpl.afmt, values, '');
+      if (!/\{\{FrontSide\}\}/.test(tmpl.afmt)) back = dropSharedLead(front, back);
+      return { name: tmpl.name, front, back };
+    })
     .filter((c) => htmlToPlainText(c.front).replace(/\s+/g, '') !== '');
   if (cards.length === 0) {
     // 念のため(全部空なら1枚目をそのまま出す。何も出ないよりは原因を追える)
@@ -5402,6 +5405,50 @@ function openCardPreview(title, def, values) {
   $('preview-title').textContent = cards.length > 1 ? `${title}(カード ${cards.length} 枚)` : title;
   show(0);
   $('preview-dialog').showModal();
+}
+
+/**
+ * 裏面の先頭から、表面とまったく同じ要素を取り除く(プレビューで表面の下に並べるため)。
+ * 同じ枠(タグと属性が同じ要素。例: <div class="mk r02">)は残してその中へ降り、
+ * 中の同じ先頭の要素(札・型の箱)だけを外す = 枠の CSS(色など)は効いたまま。
+ * 空白だけの文字は比べない。外す物が無ければ元の文字列をそのまま返す。
+ */
+function dropSharedLead(front, back) {
+  const parse = (h) => {
+    const t = document.createElement('template');
+    t.innerHTML = h;
+    return t.content;
+  };
+  const kids = (node) => [...node.childNodes].filter(
+    (n) => !(n.nodeType === 3 && n.textContent.trim() === '') && n.nodeType !== 8);
+  const sameShell = (a, b) => a.nodeType === 1 && b.nodeType === 1 && a.tagName === b.tagName
+    && a.attributes.length === b.attributes.length
+    && [...a.attributes].every((x) => b.getAttribute(x.name) === x.value);
+  const f = parse(front);
+  const b = parse(back);
+  let removed = 0;
+  let fp = f;
+  let bp = b;
+  for (;;) {
+    const fk = kids(fp);
+    const bk = kids(bp);
+    let i = 0;
+    while (i < fk.length && i < bk.length - 1 && fk[i].isEqualNode(bk[i])) {
+      bk[i].remove();
+      removed += 1;
+      i += 1;
+    }
+    if (i < fk.length && i < bk.length && sameShell(fk[i], bk[i])) {
+      fp = fk[i];
+      bp = bk[i];
+      continue;
+    }
+    break;
+  }
+  if (!removed) return back;
+  const box = document.createElement('div');
+  box.appendChild(b);
+  return box.innerHTML;
 }
 
 /** プレビューiframeに入れる、カードCSS+表面/裏面を並べたHTML文書を組み立てる。 */

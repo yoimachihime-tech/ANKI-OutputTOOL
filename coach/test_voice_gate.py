@@ -101,6 +101,37 @@ def main():
         col.remove_notes([s[1]])
         p5 = vg.plan(col, rules)
         ok("待っていた物語が無くなった声は出す", v[1] in [n for n, _c in p5["free"]], str(p5))
+        # 見直しの一覧 1・2・5(別の週で)
+        s51 = note(col, sm_, "第1話", "mokan_2026w51", "01 朝")
+        v51 = note(col, vm, "第1話", "mokan_2026w51", "02 昼")
+        v51c = col.db.list("select id from cards where nid = ?", v51)
+        pa = vg.plan(col, rules)
+        ok("新しい週の声は保留へ", v51 in [n for n, _c in pa["hold"]], str(pa))
+        vg.write(col, pa, tag)
+        held = vg.next_held(set(), pa)
+        ok("状態に保留にしたカードが入る", set(v51c) <= held)
+        col.sched.suspend_cards(col.db.list("select id from cards where nid = ?", s51))  # 物語を手で保留
+        pb = vg.plan(col, rules, held)
+        ok("(1) 物語を手で保留にしたら声は待たない", v51 in [n for n, _c in pb["free"]], str(pb))
+        col.sched.unsuspend_cards(col.db.list("select id from cards where nid = ?", s51))
+        n51 = col.get_note(v51)
+        n51.remove_tag(tag)
+        col.update_note(n51)  # 札だけ消えた
+        learn(col, s51)
+        pc = vg.plan(col, rules, held)
+        ok("(2) 札が消えても状態の id で外す", (v51, v51c) in pc["free"], str(pc))
+        pc0 = vg.plan(col, rules, set())
+        ok("(2) 状態にも札にも無い保留(手で止めた物)は触らない", v51 not in [n for n, _c in pc0["free"]], str(pc0))
+        vg.write(col, pc, tag)
+        ok("外した後は新規", cards(col, v51) == [(0, 0)])
+        n51 = col.get_note(v51)
+        n51.add_tag(tag)
+        col.update_note(n51)
+        learn(col, v51)  # 札が残ったまま手で外して学んだ
+        pd = vg.plan(col, rules, set())
+        ok("(5) 学んだ声に残った札は取る(カードは触らない)", pd["untag"] == [v51] and not pd["free"], str(pd))
+        vg.write(col, pd, tag)
+        ok("(5) 札が取れ、学んだ状態のまま", not col.get_note(v51).has_tag(tag) and cards(col, v51) == [(2, 2)])
     finally:
         col.close()
     # 台本として:--col で下見と --apply
@@ -113,17 +144,22 @@ def main():
     import common
     logs = []
     saved = common.log
+    real_log = common.LOG_PATH
     common.log = lambda m: logs.append(m)
     try:
         vg.main(["--col", path])
         ok("下見は書かない", any("下見だけ" in m for m in logs), " / ".join(logs))
+        ok("(7) --col の試しは記録の置き場を試しのフォルダへ", os.path.dirname(common.LOG_PATH) == os.path.dirname(path),
+           common.LOG_PATH)
         logs.clear()
         vg.main(["--col", path, "--apply"])
+        ok("--apply で状態のファイルを試しのフォルダに書く", os.path.exists(vg.state_path(path)))
         logs.clear()
         vg.main(["--col", path, "--apply"])
         ok("--apply の後の 2 回目は「変える物はありません」", any("変える物はありません" in m for m in logs), " / ".join(logs))
     finally:
         common.log = saved
+        common.LOG_PATH = real_log
     print("全部 OK" if not BAD else f"NG {BAD}")
     shutil.rmtree(TMP, ignore_errors=True)
     return 1 if BAD else 0

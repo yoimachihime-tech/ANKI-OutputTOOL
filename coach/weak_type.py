@@ -55,9 +55,9 @@ CSS = """.card{font-family:-apple-system,"Helvetica Neue","Hiragino Sans","Noto 
 .wk .bk .more .en{font-size:17px;background:transparent;border:1px solid #263350}
 .wk,.wk div{overflow-wrap:anywhere;max-width:100%}
 hr#answer{border:none;border-top:1px solid #263350;margin:16px 0}
-.replay-button svg{width:34px;height:34px}
-.replay-button svg circle{fill:#ff9db0;stroke:none}
-.replay-button svg path{fill:#0f1626}
+.replay-button svg,.soundLink svg{width:34px;height:34px}
+.replay-button svg circle,.soundLink svg circle{fill:#ff9db0 !important;stroke:none !important}
+.replay-button svg path,.soundLink svg path{fill:#0f1626 !important;stroke:none !important}
 .btnrule{color:#9fb0cc}"""
 
 # お題を日替わりで 1 つ出す(JS が動かなければ CSS で 1 つ目)

@@ -130,9 +130,9 @@ BASE_CSS = """.card{font-family:-apple-system,"Helvetica Neue","Hiragino Sans","
 .mk mark{background:#3a2c12;color:#ffd08a;border-radius:4px;padding:0 3px}
 .mk u{text-decoration-color:var(--ac)}
 .mk hr,hr#answer{border:none;border-top:1px solid #263350;margin:16px 0}
-.replay-button svg{width:30px;height:30px}
-.replay-button svg circle{fill:#ffb454;stroke:none}
-.replay-button svg path{fill:#0f1626}
+.replay-button svg,.soundLink svg{width:30px;height:30px}
+.replay-button svg circle,.soundLink svg circle{fill:#ffb454 !important;stroke:none !important}
+.replay-button svg path,.soundLink svg path{fill:#0f1626 !important;stroke:none !important}
 .btnrule{color:#9fb0cc}"""
 
 _HEAD = ('<div class="hd"><span class="tag">02 声に出す · 言ってから確かめ</span>'

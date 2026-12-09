@@ -12,6 +12,9 @@ C:\\Python314\\python.exe coach\\test_card_look.py [--src <コレクション>] 
 5. 見た目:型の表と裏をダミーの文で描き、紺の地・札が出る・{{ の残り 0・型の中の JS の誤り 0(node で文法を見る)。
    描いた HTML は --out に置く(目で見るのは人)
 6. --revert で習熟用の型と CSS が元の文と同じになる(戻した型は次の --apply で書かない・--unrevert で書く)
+7. 手で直した型(持ち主の無い型の今の文が、控えとも表の文とも前に書いた文とも違う)は書かない・控えと同じなら書く・
+   表の文と同じなら変えない・表を直した後の前の文は手直しと取り違えない・--force で書く・持ち主のある型はいつも書く
+8. --col の試しは本物の coach.log(common.LOG_PATH)に書かない(そのコレクションの横の coach.log へ)
 """
 import argparse
 import html as htmlmod
@@ -29,6 +32,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.dirname(HERE))
 REAL_COL = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "AnkiCoach", "collection.anki2")
+# 本物の控え(読むだけ)。本物はもう card_look を書いた後なので、写しを書く前の形へ戻してから比べる(12/9 12:26 に本物へ入れた)
+REAL_ORIG = os.path.join(os.path.dirname(REAL_COL), "card_look_orig.json")
 
 BAD = 0
 ATSU = "ATSU方式 (音読用・TTS対応)"
@@ -200,6 +205,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=REAL_COL)
     ap.add_argument("--out", help="描いた HTML の置き場(無ければ一時のフォルダ)")
+    ap.add_argument("--src-orig", default=REAL_ORIG,
+                    help="--src がもう card_look を書いた後なら、その控え(読むだけ)。写しを書く前の形へ戻してから比べる")
     args = ap.parse_args()
     work = tempfile.mkdtemp(prefix="card_look_test_")
     out_dir = args.out or work
@@ -219,6 +226,22 @@ def main() -> int:
 
     col = Collection(col_path)
     try:
+        # 写しを書く前の形へ(本物の控えの元の文。控えが無い = まだ書いていないコレクション)
+        if args.src_orig and os.path.exists(args.src_orig):
+            with open(args.src_orig, encoding="utf-8") as f:
+                src_o = json.load(f)
+            back = 0
+            for name, s in src_o.get("型", {}).items():
+                m = col.models.by_name(name)
+                if m is None or snap(m) == s:
+                    continue
+                m["css"] = s["css"]
+                for t in m["tmpls"]:
+                    if t["name"] in s["tmpls"]:
+                        t["qfmt"], t["afmt"] = s["tmpls"][t["name"]]["qfmt"], s["tmpls"][t["name"]]["afmt"]
+                col.models.update_dict(m)
+                back += 1
+            print(f"   写しの {back} 型を、本物の控えの元の文へ戻してから比べます")
         t0, s0, x0 = totals(col), shapes(col), {m["id"]: snap(m) for m in col.models.all()}
         atsu_mid = col.models.by_name(ATSU)["id"]
         b = measure(col)
@@ -299,6 +322,102 @@ def main() -> int:
         ok("6 --unrevert の後の --apply で表の文に戻る", snap(col.models.by_name(ATSU)) == x1[atsu_mid])
     finally:
         col.close(downgrade=False)
+
+    # 7 手で直した型
+    HAND = "英→日 金フレ"
+    HAND_MARK = "\n/* 手で直した(試験) */"
+
+    def set_css(name, css):
+        c = Collection(col_path)
+        try:
+            m = c.models.by_name(name)
+            m["css"] = css
+            c.models.update_dict(m)
+        finally:
+            c.close(downgrade=False)
+
+    def css_of(name):
+        c = Collection(col_path)
+        try:
+            return c.models.by_name(name)["css"]
+        finally:
+            c.close(downgrade=False)
+
+    hand_mid = None
+    c = Collection(col_path)
+    try:
+        hm = c.models.by_name(HAND)
+        hand_mid = hm["id"] if hm else None
+    finally:
+        c.close(downgrade=False)
+    if hand_mid is None or hand_mid not in x1:
+        ok(f"7 {HAND} が写しにある", False)
+    else:
+        target = x1[hand_mid]["css"]
+        set_css(HAND, target + HAND_MARK)
+        out7 = run_look(col_path, orig, env, "--apply")
+        ok("7 手で直した型は書かない(記録に「手で直した型なので書きません」)",
+           f"手で直した型なので書きません: {HAND}" in out7 and css_of(HAND) == target + HAND_MARK)
+        ok("7 手で直した型だけなら「変える物はありません」(ほかの型は書かない)", card_look.NOTHING in out7)
+        run_look(col_path, orig, env, "--apply", "--force", HAND)
+        ok("7 --force で表の文を書く", css_of(HAND) == target)
+        set_css(HAND, o["型"][HAND]["css"])
+        out7b = run_look(col_path, orig, env, "--apply")
+        ok("7 控え(元の文)と同じなら書く", f"{HAND}: CSS" in out7b and css_of(HAND) == target)
+        out7c = run_look(col_path, orig, env, "--apply")
+        ok("7 表の文と同じなら変えない", card_look.NOTHING in out7c and css_of(HAND) == target)
+        # 表を直した後:前に書いた文は手直しと取り違えない(書く)。戻した表でもまた書く
+        with open(card_look.TABLE_PATH, encoding="utf-8") as f:
+            t2 = json.load(f)
+        for r in t2["型"]:
+            if r["名前"] == HAND:
+                r["CSS"] = list(r["CSS"]) + [".card{letter-spacing:.01em}"]
+        table2 = os.path.join(work, "card_look_table2.json")
+        with open(table2, "wb") as f:
+            f.write(json.dumps(t2, ensure_ascii=False).encode("utf-8"))
+        out7d = run_look(col_path, orig, env, "--apply", "--table", table2)
+        ok("7 表を直すと、前に書いた文の型は新しい表の文で書く",
+           "手で直した型" not in out7d and css_of(HAND) == target + "\n.card{letter-spacing:.01em}")
+        out7e = run_look(col_path, orig, env, "--apply")
+        ok("7 表を元へ戻すと、また元の表の文で書く", "手で直した型" not in out7e and css_of(HAND) == target)
+        # 「書いた文」の無い前の版の控え(本物は 12/9 にこの形)= 1 回だけ表の文で書き、その時から覚える
+        with open(orig, encoding="utf-8") as f:
+            od = json.load(f)
+        od.pop("書いた文", None)
+        with open(orig, "wb") as f:
+            f.write(json.dumps(od, ensure_ascii=False).encode("utf-8"))
+        set_css(HAND, target + HAND_MARK)
+        out7g = run_look(col_path, orig, env, "--apply")
+        with open(orig, encoding="utf-8") as f:
+            od2 = json.load(f)
+        ok("7 「書いた文」の無い前の版の控えでは、表の文で書いて覚える",
+           "手で直した型" not in out7g and css_of(HAND) == target and HAND in od2.get("書いた文", {}))
+        # 持ち主のある型は手で直しても持ち主の文で書く
+        atsu_css = x1[atsu_mid]["css"]
+        set_css(ATSU, atsu_css + HAND_MARK)
+        out7f = run_look(col_path, orig, env, "--apply")
+        ok("7 持ち主のある型は手で直しても持ち主の文で書く(記録に一言)",
+           "持ち主のある型なので" in out7f and css_of(ATSU) == atsu_css)
+
+    # 8 --col の試しは本物の coach.log に書かない
+    import common as common_mod
+    fake_real = os.path.join(work, "real_data", "coach.log")
+    os.makedirs(os.path.dirname(fake_real), exist_ok=True)
+    with open(fake_real, "w", encoding="utf-8") as f:
+        f.write("本物の記録(試験の偽物)\n")
+    size0 = os.path.getsize(fake_real)
+    side_log = os.path.join(os.path.dirname(col_path), "coach.log")
+    side0 = os.path.getsize(side_log) if os.path.exists(side_log) else 0
+    saved_log = common_mod.LOG_PATH
+    common_mod.LOG_PATH = fake_real
+    try:
+        card_look.main(["--col", col_path, "--orig", orig])
+        moved = common_mod.LOG_PATH
+    finally:
+        common_mod.LOG_PATH = saved_log
+    ok("8 --col の後、本物の coach.log(common.LOG_PATH)が増えない", os.path.getsize(fake_real) == size0)
+    ok("8 --col の記録はコレクションの横の coach.log へ",
+       os.path.abspath(moved) == os.path.abspath(side_log) and os.path.getsize(side_log) > side0)
 
     # 試しの物の片付け(絵は --out に残す)
     if args.out:

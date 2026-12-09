@@ -1112,6 +1112,15 @@ if (dialogOpened) {
     } else {
       fail('プレビューHTMLにmk r02/patが含まれない');
     }
+    // 2026-12-09: 裏面が頭(札・型)を自分でもう一度書くため、表面の下に並べると 2 回出ていた
+    const nHd = (srcdoc.match(/class="hd"/g) || []).length;
+    const nPat = (srcdoc.match(/class="pat"/g) || []).length;
+    const backPart = srcdoc.split('<hr class="preview-sep">')[1] || '';
+    if (nHd === 1 && nPat === 1 && backPart.includes('mk r02') && backPart.includes('class="sayrow"')) {
+      ok('頭と型は 1 回だけ・裏の英文は紺の枠(mk r02)の中に出る');
+    } else {
+      fail(`習熟用のプレビューで頭 ${nHd} 回・型 ${nPat} 回・裏に枠 ${backPart.includes('mk r02')}・英文 ${backPart.includes('class="sayrow"')}`);
+    }
   } else {
     fail('プレビュー内容が想定と異なる');
   }

@@ -1690,6 +1690,29 @@ def t_r8():
         col.close()
         ok("R8 次の写しを作っても、作った直後の写しは消えない(古い物から消す)", os.path.exists(first) and os.path.exists(second)
            and len([p for p in os.listdir(common.BACKUP_DIR) if p.endswith(".anki2")]) == common.MAX_BACKUPS)
+        # 12/9 一覧 8:日数で消す(7 日を過ぎた物は数に余裕があっても消す・6 日前は残す)
+        shutil.rmtree(common.BACKUP_DIR)
+        os.makedirs(common.BACKUP_DIR)
+        olds = {}
+        for name, days in (("d8", 8), ("d6", 6)):
+            p = os.path.join(common.BACKUP_DIR, f"collection_{name}.anki2")
+            open(p, "wb").close()
+            t = _t.time() - 86400 * days
+            os.utime(p, (t, t))
+            olds[name] = p
+        col = Collection(common.COL_PATH)
+        col, third = common.backup(col, "r8c")
+        ok("R8 本数が少ない時(長く止まった後)は 7 日を過ぎた写しも残す", os.path.exists(olds["d8"]) and os.path.exists(third))
+        saved_min = common.MIN_BACKUPS
+        common.MIN_BACKUPS = 2  # 新しい方から 2 本(今の写し + 1 本)だけ必ず残す
+        try:
+            _t.sleep(1.1)
+            col, fourth = common.backup(col, "r8d")
+        finally:
+            common.MIN_BACKUPS = saved_min
+        col.close()
+        ok("R8 本数に余裕がある時は 7 日を過ぎた写しを消し、6 日前と新しい写しは残る",
+           not os.path.exists(olds["d8"]) and os.path.exists(olds["d6"]) and os.path.exists(third) and os.path.exists(fourth))
     guard("R8 写し", a)
 
 

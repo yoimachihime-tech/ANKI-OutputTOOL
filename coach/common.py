@@ -16,7 +16,9 @@ COL_PATH = os.path.join(DATA_DIR, "collection.anki2")
 AUTH_PATH = os.path.join(DATA_DIR, "auth.json")
 BACKUP_DIR = os.path.join(DATA_DIR, "backup")
 LOG_PATH = os.path.join(DATA_DIR, "coach.log")
-MAX_BACKUPS = 49  # 1 日の最多(夜 5 本・朝 2 本 = 7)× 7 日 = 7 日分戻れる(2026-12-08 夜 N。1 本 約 24 MB → 約 1.2 GB)
+KEEP_DAYS = 7  # 写しは作ってから 7 日を過ぎたら消す(日数で決める = 段が増えて 1 日の本数が増えても、戻れる日数が縮まない。12/9 の一覧 8)
+MAX_BACKUPS = 120  # それでも多すぎる時の上限(1 本 約 24 MB → 約 2.9 GB)。越えた分は古い物から消す
+MIN_BACKUPS = 49  # 日数を過ぎても、新しい方からこの本数は残す(PC が長く止まった後の最初の回で、前の写しが全部消えないように)
 
 
 class CoachStop(Exception):
@@ -78,7 +80,11 @@ def backup(col, label: str):
     # 今作った写しは決して消さない。
     paths = [os.path.join(BACKUP_DIR, p) for p in os.listdir(BACKUP_DIR) if p.endswith(".anki2")]
     paths = sorted((p for p in paths if os.path.abspath(p) != os.path.abspath(dst)), key=os.path.getmtime)
-    for old in paths[: max(0, len(paths) - (MAX_BACKUPS - 1))]:
+    limit = _dt.datetime.now().timestamp() - KEEP_DAYS * 86400
+    keep_new = set(paths[-(MIN_BACKUPS - 1):]) if MIN_BACKUPS > 1 else set()
+    old_by_day = [p for p in paths if os.path.getmtime(p) < limit and p not in keep_new]
+    rest = [p for p in paths if p not in old_by_day]
+    for old in old_by_day + rest[: max(0, len(rest) - (MAX_BACKUPS - 1))]:
         os.remove(old)
     if not os.path.exists(dst):
         raise CoachStop(f"写しが見つからない: {dst}")

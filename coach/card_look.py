@@ -12,10 +12,16 @@
 --revert <型の名前> で控えの文へ戻し、その型を「戻した型」に入れる(朝の組が書き直さない。--unrevert で外す)。
 持ち主のある型を戻す時は、持ち主の台本の文も戻す(戻さないと、次の取り込みで新しい形に戻る)。
 
+手で直した型を消さない(2026-12-09 の見直しの一覧へ 6):持ち主の無い型(表に文を持つ型)の今の文が、控え(元の文)とも
+表の文とも、この台本が前に書いた文(控えの「書いた文」)とも違う = ユーザーが Anki で手で直した、と見て書かない
+(記録に「手で直した型なので書きません」)。表の文で書き直す時は --force <型の名前> を付ける。
+持ち主のある型はいつも書く(正本は持ち主の台本・取り込みのたびに上書きされる = 手直しは持ち主の台本で行う)。
+
 既定は下見。--apply で、同期 → 写しを取る → 控え → 書く → 確かめ(カード・ノート・記録の数・全同期の印・col.usn・
 型ごとの欄と面の数・ほかの型が変わらない・もう一度比べて差 0・1 枚描ける)→ 同期 → 送っていない型が 0 かを見る。
 確かめ・同期で止まったら、書く前の写しへ戻す。
 --col <path> は試し用(同期しない・写しを取らない)。その時は控えの置き場 --orig を必ず渡す(本物の控えを汚さない)。
+記録もそのコレクションと同じフォルダの coach.log へ書く(本物の coach.log に試しの行を混ぜない。見直しの一覧へ 7)。
 """
 import argparse
 import importlib
@@ -103,7 +109,7 @@ def load_table(path: str) -> list:
             for side in ("qfmt", "afmt"):
                 if button_rule.START in qa[side]:
                     raise common.CoachStop(f"表の {name}: 面 {tn} にボタンの基準の 1 行がある(button_rule.py の持ち物)")
-        out.append({"name": name, "css": css, "tmpls": tmpls})
+        out.append({"name": name, "css": css, "tmpls": tmpls, "owner": owner is not None})
     return out
 
 
@@ -146,9 +152,35 @@ def diff(cur: dict, want: dict) -> list:
     return out
 
 
-def plan(col, rows: list, off) -> tuple:
-    """([(mid, 型の名前, 書く文, 違う所)], 記録の行)"""
-    changes, notes = [], []
+MAX_WRITTEN = 10  # 型ごとに覚える「書いた文」の数(表を直すたびに 1 つ増える。古い方から捨てる)
+
+
+def part_of(s: dict, r: dict):
+    """型の文のうち、表の行が書く所だけ(比べる形。ボタンの基準の 1 行と終わりの空白は外す)"""
+    if s is None:
+        return None
+    t = s.get("tmpls") or {}
+    return {"css": s.get("css") if r["css"] is not None else None,
+            "tmpls": {tn: ({side: strip_rule(t[tn][side]) for side in ("qfmt", "afmt")} if tn in t else None)
+                      for tn in sorted(r["tmpls"])}}
+
+
+def hand_edited(cur: dict, r: dict, orig: dict) -> bool:
+    """今の文が、控え(元の文)とも、この台本が前に書いた文とも違う = 手で直した(表の文と違うことは呼ぶ側で見る)。
+    控えが無い型(まだ書いていない)は、今の文が元の文なので手直しではない"""
+    o = (orig or {}).get("型", {}).get(r["name"])
+    written = (orig or {}).get("書いた文") or {}
+    if o is None or r["name"] not in written:
+        # 「書いた文」の無い控え = この見分けを入れる前(12/9 12:26)に書いた型。前に書いた文が分からないので、
+        # 1 回だけ表の文で書き、その時から覚える(表を直した後の最初の朝に、前の表の文を手直しと取り違えない)
+        return False
+    known = [part_of(o, r)] + list(written[r["name"]])
+    return part_of(cur, r) not in known
+
+
+def plan(col, rows: list, off, orig=None, force=()) -> tuple:
+    """([(mid, 型の名前, 書く文, 違う所)], 記録の行, [(型の名前, 表の文の比べる形)] = 今もう表の文の型)"""
+    changes, notes, same = [], [], []
     for r in rows:
         if r["name"] in off:
             notes.append(f"{r['name']}: 戻した型なので書きません(--unrevert で外すと書きます)")
@@ -158,10 +190,39 @@ def plan(col, rows: list, off) -> tuple:
             notes.append(f"{r['name']}: この型はコレクションに無いので飛ばします")
             continue
         want = want_of(m, r["css"], r["tmpls"])
-        d = diff(snap(m), want)
-        if d:
-            changes.append((m["id"], m["name"], want, d))
-    return changes, notes
+        cur = snap(m)
+        d = diff(cur, want)
+        if not d:
+            same.append((r["name"], part_of(want, r)))
+            continue
+        if orig is not None and hand_edited(cur, r, orig):
+            if r["owner"]:
+                notes.append(f"{r['name']}: 手で直した様子ですが、持ち主のある型なので持ち主の台本の文で書きます"
+                             "(手直しは持ち主の台本で)")
+            elif r["name"] not in force:
+                notes.append(f"手で直した型なので書きません: {r['name']}"
+                             f"(表の文で書くなら --force \"{r['name']}\" --apply)")
+                continue
+        changes.append((m["id"], m["name"], want, d))
+    return changes, notes, same
+
+
+def remember_written(path: str, items: list) -> None:
+    """この台本が書いた(または今もう表と同じ)文を控えの「書いた文」に足す。表を直した後、前に書いた文を
+    手直しと取り違えないため"""
+    if not items:
+        return
+    d = load_orig(path)
+    w = d.setdefault("書いた文", {})
+    added = False
+    for name, p in items:
+        lst = w.setdefault(name, [])
+        if p not in lst:
+            lst.append(p)
+            del lst[:-MAX_WRITTEN]
+            added = True
+    if added:
+        save_orig(path, d)
 
 
 def write(col, changes: list) -> None:
@@ -213,7 +274,8 @@ def render_problems(col, mids) -> list:
     return p
 
 
-def check(col, before: tuple, shape0: dict, texts0: dict, changes: list, rows: list, off, reverting: bool) -> list:
+def check(col, before: tuple, shape0: dict, texts0: dict, changes: list, rows: list, off, reverting: bool,
+          orig=None, force=()) -> list:
     problems = []
     after = totals(col)
     if after != before:
@@ -229,7 +291,7 @@ def check(col, before: tuple, shape0: dict, texts0: dict, changes: list, rows: l
         if diff(now[mid], want):
             problems.append(f"{name}: 書いた文が入っていない")
     if not reverting:
-        left, _ = plan(col, rows, off)
+        left, _n, _s = plan(col, rows, off, orig, force)
         if left:
             problems.append("まだ変えていない型が残っている: " + " / ".join(n for _m, n, _w, _d in left))
     problems += render_problems(col, changed)
@@ -240,15 +302,17 @@ def check(col, before: tuple, shape0: dict, texts0: dict, changes: list, rows: l
 
 def load_orig(path: str) -> dict:
     if not os.path.exists(path):
-        return {"型": {}, "戻した型": []}
+        return {"型": {}, "戻した型": [], "書いた文": {}}
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        if not isinstance(d.get("型"), dict) or not isinstance(d.get("戻した型", []), list):
+        if (not isinstance(d.get("型"), dict) or not isinstance(d.get("戻した型", []), list)
+                or not isinstance(d.get("書いた文", {}), dict)):
             raise ValueError("形が違う")
     except (OSError, ValueError, AttributeError) as e:
         raise common.CoachStop(f"元の文の控えが読めない(消さずに止まります): {path}: {e}")
     d.setdefault("戻した型", [])
+    d.setdefault("書いた文", {})
     return d
 
 
@@ -316,7 +380,11 @@ def main(argv=None) -> None:
     ap.add_argument("--orig", help="元の文の控えの置き場(--col の時は必ず渡す。既定は %%LOCALAPPDATA%%\\AnkiCoach)")
     ap.add_argument("--revert", metavar="型の名前", help="控えの文へ戻す(--apply で書く)")
     ap.add_argument("--unrevert", metavar="型の名前", help="「戻した型」から外す(次の --apply で表の文を書く)")
+    ap.add_argument("--force", metavar="型の名前", action="append", default=[],
+                    help="手で直した型でも表の文で書く(何度でも付けられる)")
     args = ap.parse_args(argv)
+    if args.col:  # 試しの記録は、そのコレクションの横の coach.log へ(本物の coach.log に混ぜない)
+        common.LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(args.col)), "coach.log")
     if args.col and not args.orig:
         common.fail("--col の時は --orig(控えの置き場)を渡してください(本物の控えを汚さない)")
     orig_path = args.orig or ORIG_PATH
@@ -326,7 +394,8 @@ def main(argv=None) -> None:
             common.log(f"カードの見た目: {args.unrevert} を「戻した型」から外しました(次の --apply で表の文を書きます)")
             return
         rows = load_table(args.table)
-        off = set(load_orig(orig_path)["戻した型"])
+        orig = load_orig(orig_path)
+        off = set(orig["戻した型"])
     except common.CoachStop as e:
         common.fail(str(e))
     if args.col:
@@ -343,11 +412,13 @@ def main(argv=None) -> None:
         if auth:
             col, _ = common.sync(col, auth)
         if args.revert:
-            changes, notes = revert_plan(col, orig_path, args.revert), []
+            changes, notes, same = revert_plan(col, orig_path, args.revert), [], []
         else:
-            changes, notes = plan(col, rows, off)
+            changes, notes, same = plan(col, rows, off, orig, args.force)
         for line in notes:
             common.log("カードの見た目: " + line)
+        if args.apply and same:
+            remember_written(orig_path, same)  # 今もう表の文 = この台本の文(表を直した後に手直しと取り違えない)
         if not changes:
             if args.revert and args.apply:
                 set_off(orig_path, args.revert, True)
@@ -369,8 +440,11 @@ def main(argv=None) -> None:
                 added = keep_orig(col, orig_path, changes)
                 if added:
                     common.log(f"カードの見た目: 元の文を控えました({' / '.join(added)}): {orig_path}")
+                by_name = {r["name"]: r for r in rows}
+                remember_written(orig_path, [(name, part_of(w, by_name[name])) for _m, name, w, _d in changes])
             write(col, changes)
-            problems = check(col, before, shape0, texts0, changes, rows, off, bool(args.revert))
+            problems = check(col, before, shape0, texts0, changes, rows, off, bool(args.revert),
+                             load_orig(orig_path), args.force)
             if problems:
                 raise common.CoachStop("確かめで食い違い(送っていない): " + " / ".join(problems))
         except BaseException:
