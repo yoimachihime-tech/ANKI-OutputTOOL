@@ -1063,3 +1063,12 @@ status の形:`{"ok": true|false, "day": "2026-12-19", "message": "" または "
    - 書いた 7 面は、どれも答えが今の 1 つ目の見本(今の音声の文)と同じ = FnSay と音声は触らず、FnFront・FnBack だけが変わった。台本の確かめに加えて、書く前の写し(col_base)と sqlite で直に比べた:カード・ノート・記録の数・scm・col.usn が同じ・全部のカードの学習の欄が同じ・記録が同じ・変わったのは 7 ノートの FnFront・FnBack だけ。本物の記録(coach.log)には書いていない。
    - 残した 2 面(go before・may as well の面 2。どちらも未開のカード無し)は、日本語から英文が 1 通りに決まらなかった:K3 の AI の答えが「A new bill …」(冠詞)・「We may as well walk home because …」(語の順・so と because)。決まり(言い換えを同じとみなさない)どおりで、ユーザーに見せて決める(手で日本語を足す・答えの文を変える・そのまま前の形で残す)。
 5. coach の試験 16 本を 1 つずつ回して全部終了コード 0(test_weak_col は空のコレクションを作って `--col`)。docs は触っていない。
+
+### 置いた結果(2026-12-09 16:12〜16:13)
+
+- 台本に足した物(コミット f4ee546):`--fixed <表>`(手で決めた面。AI で作らず、関所と K3 だけ通す。K3 で落ちても作り直さない)と、K3 の判定なしの面は書かない(置く前の見直し 3)。表は私的な文なので `%LOCALAPPDATA%\AnkiCoach\say_fixed.json`(リポジトリの外)。試験 test_weak_say_fix.py の t_fixed。
+- 本物の 9 面を全部書き直し、AnkiWeb へ送った(2 回目の下見で直す面 0)。答えは 9 面とも今の音声の文のままで、新しい音声は 0。
+  - AI が作って K3 を通った 6 面(work through・get on with・lend itself to・possess・mostly・allege)。
+  - 手で決めた 3 面(go before・may as well・object to)。K3 で割れた所に条件を足した:go before は「助動詞を使った未来の形で」(goes / will go)、may as well は「その 1 本の電車」「受け身の形で」「型の助動詞をそのまま使って」(Trains・might as well)、object to は「私たちの」(our の有無)。
+- 分かったこと(次の作りの一覧へ):K3 は冠詞・単数と複数・may と might・所有の語の違いも「1 通りに決まらない」と落とす。新しく作る面は作り直しで拾われるが、1 回目で落ちやすい = 作る頼み(weak_say_fix.txt・weak_common.txt の say)に「主語の数・冠詞・時制・助動詞を日本語で決めておく」を足すかを、次に作られた面の落ちる割合を見て決める(予定に 1 行)。
+- 日本語が少し不自然な面がある(「主に本を読んで過ごされている」など)。K3 は通るので書いたが、気になる面は知らせてもらう。
