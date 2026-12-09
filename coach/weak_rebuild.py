@@ -6,7 +6,9 @@
   止めたことは帳面(stopped)と coach.log に残す。小さい直し(K6)で作らなかった物は止めない(skipped)。
 - 1 日 8 ノートまで(表 weak_rules.json の max_per_day。その日 = Anki の日・区切り 4 時。数は元のノートの札「母艦::作り直し済み::<日付>」で数える)。
 - 元の型ごとの種類と読む欄は表 weak_rules.json の rebuild.sources(新しい型も 1 行で足せる)。表に無い型は飛ばす。
-- 新しいノートは元のカードと同じデッキへ・札「母艦::作り直し」。元のノートは消さず、全カードを保留にして
+- 今夜の枠は表の share で行ごとに分ける(03 を 4・04 を 4・余れば相手へ)。
+- 新しいノートは元のカードと同じデッキへ(表の dest のある行は、その行き先 = 04 の物は 03 の下の「04 の作り直し」。
+  無ければ作り、プリセットは行き先の行と同じ)・札「母艦::作り直し」。元のノートは消さず、全カードを保留にして
   札「母艦::作り直し済み」を付ける(判定の時にまとめて聞く)。型の付け替えはしない(全同期になるため)。
 - 3 回作れなかったノートは飛ばす(帳面 %LOCALAPPDATA%\\AnkiCoach\\weak_rebuild.json)。AI の上限・回線の失敗は数えない。
 - 音声は取り込みと同じ部品(.apkg を組み、名前が Say で終わる欄に音声 → 取り込み)。音声のキーが無ければ AI を呼ぶ前に止める。
@@ -87,6 +89,10 @@ def candidates(col, rules: dict, state: dict) -> list:
     dids = row_dids(col, rb["rows"])
     if not dids:
         return []
+    row_of = {}
+    for head in rb["rows"]:
+        for d in row_dids(col, [head]):
+            row_of.setdefault(d, head)
     q = ",".join(map(str, dids))
     best = {}
     # 家のデッキ(フィルターデッキに入っているカードは odid)で数える(見直し D)
@@ -111,7 +117,7 @@ def candidates(col, rules: dict, state: dict) -> list:
             continue  # 作り直したノートがもうある(前の回が取り込みの後で止まった等)。AI を呼ぶ前に外す(見直し C)
         if nid not in best or lapses > best[nid]["lapses"]:
             best[nid] = {"nid": nid, "cid": cid, "did": did, "deck": dids[did], "model": m["name"],
-                         "lapses": lapses, "guid": guid}
+                         "lapses": lapses, "guid": guid, "row": row_of.get(did, "")}
     return sorted(best.values(), key=lambda c: (-c["lapses"], c["cid"]))
 
 
@@ -120,7 +126,42 @@ def pick(col, rules: dict, state: dict, day: str) -> tuple:
     rb = rules["rebuild"]
     allc = candidates(col, rules, state)
     done = done_today(col, rb, day)
-    return allc[: max(0, rb["max_per_day"] - done)], len(allc), done
+    return share_pick(allc, rb, max(0, rb["max_per_day"] - done)), len(allc), done
+
+
+def share_pick(allc: list, rb: dict, room: int) -> list:
+    """今夜の枠 room を、表の share(行ごとの数)で分ける。余った枠は、ほかの行の候補で忘れの多い順に埋める
+    (eff-4a の答え「03 を 4・04 を 4(余れば相手へ)」)。share の無い表は今までどおり忘れの多い順。並びは忘れの多い順。"""
+    share = rb.get("share") or {}
+    if not share:
+        return allc[:room]
+    took = []
+    for head in rb["rows"]:
+        mine = [c for c in allc if c.get("row") == head]
+        took += mine[: min(int(share.get(head, 0)), max(0, room - len(took)))]
+    ids = {c["nid"] for c in took}
+    took += [c for c in allc if c["nid"] not in ids][: max(0, room - len(took))]
+    order = {c["nid"]: i for i, c in enumerate(allc)}
+    return sorted(took, key=lambda c: order[c["nid"]])
+
+
+def dest_did(col, rules: dict, row: str, create: bool):
+    """作り直したカードの行き先(表の dest = {元の行: {"行": 行き先の行, "名前": その下のデッキ}})。
+    無い行は None(元のデッキへ)。create のとき無ければ作り、プリセットは行き先の行のデッキと同じにする
+    (eff-4b の答え「03 の下の「04 の作り直し」へ」)。"""
+    d = (rules["rebuild"].get("dest") or {}).get(row)
+    if not d:
+        return None
+    pdid, pname = common.row_deck(col, str(d["行"]))
+    name = f"{pname}::{d['名前']}"
+    did = col.decks.id(name, create=False)
+    if did or not create:
+        return did
+    did = col.decks.id(name, create=True)
+    deck = col.decks.get(did)
+    deck["conf"] = col.decks.get(pdid)["conf"]
+    col.decks.save(deck)
+    return did
 
 
 def stop_list(col, rules: dict, state: dict) -> list:
@@ -334,7 +375,10 @@ def write(col, made: list, apkg: str, rules: dict, day: str, stops: list = ()) -
     before_ids = set(col.db.list("select id from cards"))
     res = import_apkg.do_import(col, apkg) if made else {}
     added = [c for c in col.db.list("select id from cards") if c not in before_ids]
-    want_did = {item["guid"]: c["did"] for c, item in made}
+    for c, _item in made:
+        to = dest_did(col, rules, c.get("row", ""), create=True)
+        c["to_did"] = to or c["did"]
+    want_did = {item["guid"]: c["to_did"] for c, item in made}
     order = {item["guid"]: i for i, (_c, item) in enumerate(made)}
     guid_of = {}
     for cid in added:
@@ -395,8 +439,8 @@ def check(col, before: dict, made: list, w: dict, rules: dict, stops: list = ())
         if not nid:
             p.append(f"新しいノートが無い(元 {c['nid']})")
             continue
-        if col.db.scalar("select count() from cards where nid = ? and did <> ?", nid, c["did"]):
-            p.append(f"新しいノート {nid} のカードが元のデッキの外")
+        if col.db.scalar("select count() from cards where nid = ? and did <> ?", nid, c.get("to_did", c["did"])):
+            p.append(f"新しいノート {nid} のカードが行き先のデッキの外")
         if col.db.scalar("select count() from cards where nid = ? and queue <> -1", c["nid"]):
             p.append(f"元のノート {c['nid']} に保留でないカード")
         if not has_tag(col.db.scalar("select tags from notes where id = ?", c["nid"]), rules["rebuild"]["tag_old"]):
@@ -452,7 +496,9 @@ def main() -> None:
                 by_model[c["model"]] = by_model.get(c["model"], 0) + 1
             common.log("  型ごとの候補: " + " / ".join(f"{m} {n}" for m, n in sorted(by_model.items(), key=lambda x: -x[1])))
         for c in picks:
-            common.log(f"  候補: ノート {c['nid']}({c['model']}・忘れ {c['lapses']}・{c['deck']})")
+            to = (rules["rebuild"].get("dest") or {}).get(c.get("row", ""))
+            where = f"・行き先 {to['行']} の下の「{to['名前']}」" if to else ""
+            common.log(f"  候補: ノート {c['nid']}({c['model']}・忘れ {c['lapses']}・{c['deck']}{where})")
         for s in stops:
             common.log(f"  止める: ノート {s['nid']}({s['model']}・忘れ {s['lapses']}・作り直せなかった)")
         if not picks and not stops:

@@ -1736,11 +1736,15 @@ def t_e4():
             tags = {nid: col.db.scalar("select tags from notes where id = ?", nid) for nid in nids}
             new_nid = col.db.scalar("select id from notes where guid = ?", wr.new_guid(g[nids[3]]))
             new_did = col.db.scalar("select did from cards where nid = ?", new_nid) if new_nid else None
+            dest = col.decks.id_for_name("03 すきま・自分の弱点::04 の作り直し")
+            d03 = col.decks.id_for_name("03 すきま・自分の弱点")
+            same_conf = dest and col.decks.get(dest)["conf"] == col.decks.get(d03)["conf"]
         finally:
             col.close()
         st = wr.load_state()
-        ok("E4 04 の n3 は作り直し(新しいノートは 04 の同じデッキ・元は保留)", code in (0, None)
-           and new_did == d04 and susp[nids[3]] == 0, f"code {code} did {new_did} {susp}")
+        ok("E4 04 の n3 は作り直し(新しいノートは 03 の下の「04 の作り直し」・プリセットは 03 と同じ・元は保留)",
+           code in (0, None) and dest and new_did == dest and new_did != d04 and same_conf and susp[nids[3]] == 0,
+           f"code {code} did {new_did} dest {dest} conf {same_conf} {susp}")
         ok("E4 3 回作れなかった n0 と今夜 3 回目の n2 は保留+札「母艦::作り直せず」", susp[nids[0]] == 0 and susp[nids[2]] == 0
            and "母艦::作り直せず" in tags[nids[0]] and "母艦::作り直せず" in tags[nids[2]], f"{susp} {tags}")
         ok("E4 小さい直しの n1 は止めない", susp[nids[1]] == 1 and "作り直せず" not in tags[nids[1]], str(tags[nids[1]]))
@@ -1752,19 +1756,30 @@ def t_e4():
         code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"), logs)
         ok("E4 2 晩目は止める物も作る物も無い", code in (0, None) and any("候補 0 ノート" in m and "止める 0" in m for m in logs),
            " / ".join(logs[:3]))
-    # 本物の表は 04 を外してある(ユーザーの答えまで)= この試験の中だけ 03・04 にして見る
     import weak_open
-    saved_load = weak_open.load_rules
+    ok("E4 本物の表は 03・04・分け合い 4/4・04 の行き先は 03 の下", weak_open.load_rules()["rebuild"]["rows"] == ["03", "04"]
+       and weak_open.load_rules()["rebuild"]["share"] == {"03": 4, "04": 4}
+       and weak_open.load_rules()["rebuild"]["dest"]["04"] == {"行": "03", "名前": "04 の作り直し"})
+    guard("E4", a)
 
-    def load_34(path=None):
-        r = saved_load(path)
-        r["rebuild"]["rows"] = ["03", "04"]
-        return r
-    weak_open.load_rules = load_34
-    try:
-        guard("E4", a)
-    finally:
-        weak_open.load_rules = saved_load
+    # eff-4a の分け合い(03 を 4・04 を 4・余れば相手へ・並びは忘れの多い順)
+    rb = {"rows": ["03", "04"], "share": {"03": 4, "04": 4}}
+
+    def cands(n3, n4):
+        cs = [{"nid": 100 + i, "row": "04", "lapses": 50 - i} for i in range(n4)]
+        cs += [{"nid": 200 + i, "row": "03", "lapses": 10 - i} for i in range(n3)]
+        return sorted(cs, key=lambda c: -c["lapses"])
+    got = wr.share_pick(cands(40, 373), rb, 8)
+    ok("E4a 両方多い:03 が 4・04 が 4", [c["row"] for c in got].count("03") == 4 and [c["row"] for c in got].count("04") == 4
+       and [c["lapses"] for c in got] == sorted([c["lapses"] for c in got], reverse=True))
+    got = wr.share_pick(cands(1, 373), rb, 8)
+    ok("E4a 03 が 1 だけ:余りは 04 へ(03 が 1・04 が 7)", [c["row"] for c in got].count("03") == 1 and len(got) == 8)
+    got = wr.share_pick(cands(40, 2), rb, 8)
+    ok("E4a 04 が 2 だけ:余りは 03 へ(03 が 6・04 が 2)", [c["row"] for c in got].count("04") == 2 and len(got) == 8)
+    got = wr.share_pick(cands(40, 373), rb, 3)
+    ok("E4a 枠が 3(今日もう 5 作った):前の行から順に 3", len(got) == 3 and all(c["row"] == "03" for c in got))
+    ok("E4a share の無い表は今までどおり忘れの多い順", [c["nid"] for c in wr.share_pick(cands(40, 373), {"rows": ["03", "04"]}, 8)]
+       == [c["nid"] for c in cands(40, 373)[:8]])
 
 
 def main():
