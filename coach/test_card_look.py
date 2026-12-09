@@ -419,6 +419,32 @@ def main() -> int:
     ok("8 --col の記録はコレクションの横の coach.log へ",
        os.path.abspath(moved) == os.path.abspath(side_log) and os.path.getsize(side_log) > side0)
 
+    # 9 確かめで止まった回は「書いた文」を覚えない(12/9 完了の点検 S1)
+    if hand_mid is not None and hand_mid in x1:
+        set_css(HAND, o["型"][HAND]["css"])  # 元の文 = 書く物が出る
+        with open(orig, encoding="utf-8") as f:
+            od9 = json.load(f)
+        od9.get("書いた文", {}).pop(HAND, None)  # 覚えていない形から(前の作りなら、ここで覚えてしまう)
+        with open(orig, "wb") as f:
+            f.write(json.dumps(od9, ensure_ascii=False).encode("utf-8"))
+        w0 = od9.get("書いた文", {})
+        saved_check = card_look.check
+        card_look.check = lambda *a, **k: ["試験の偽の食い違い"]
+        saved_log = common_mod.LOG_PATH
+        try:
+            try:
+                card_look.main(["--col", col_path, "--orig", orig, "--apply"])
+            except SystemExit:
+                pass
+        finally:
+            card_look.check = saved_check
+            common_mod.LOG_PATH = saved_log
+        with open(orig, encoding="utf-8") as f:
+            w1 = json.load(f).get("書いた文", {})
+        ok("9 確かめで止まった回は「書いた文」を覚えない", w1 == w0, f"{len(w0)} → {len(w1)}")
+        out9 = run_look(col_path, orig, env, "--apply")
+        ok("9 次の回は手直しと取り違えずに書ける", "手で直した型" not in out9 and css_of(HAND) == x1[hand_mid]["css"], out9[-300:])
+
     # 試しの物の片付け(絵は --out に残す)
     if args.out:
         shutil.rmtree(work, ignore_errors=True)

@@ -440,8 +440,8 @@ def main(argv=None) -> None:
                 added = keep_orig(col, orig_path, changes)
                 if added:
                     common.log(f"カードの見た目: 元の文を控えました({' / '.join(added)}): {orig_path}")
-                by_name = {r["name"]: r for r in rows}
-                remember_written(orig_path, [(name, part_of(w, by_name[name])) for _m, name, w, _d in changes])
+            by_name = {r["name"]: r for r in rows}
+            written = [] if args.revert else [(name, part_of(w, by_name[name])) for _m, name, w, _d in changes]
             write(col, changes)
             problems = check(col, before, shape0, texts0, changes, rows, off, bool(args.revert),
                              load_orig(orig_path), args.force)
@@ -460,6 +460,9 @@ def main(argv=None) -> None:
                 col.close(downgrade=False)
                 col = restore_to(dst)
                 raise common.CoachStop(f"同期に失敗したので、書く前の写しへ戻しました(送っていない): {e}")
+        # 「書いた文」は確かめ OK と同期の後に覚える(写しへ戻した回の文を覚えると、帳に残る前の文が
+        # 手直しに見え、持ち主の無い型が書かれなくなる = 12/9 完了の点検 S1)
+        remember_written(orig_path, written)
         if args.revert:
             set_off(orig_path, args.revert, True)
             common.log(f"カードの見た目: {args.revert} を元の文へ戻し、「戻した型」に入れました(持ち主の台本があれば、その文も戻す)")
