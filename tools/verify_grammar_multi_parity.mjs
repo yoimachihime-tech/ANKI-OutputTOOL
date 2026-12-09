@@ -145,13 +145,14 @@ const RAW_MEANING = [
     example_en: 'Tom <b>said</b> that he was tired.',
     example_ja: 'トムは疲れていると言った。',
   },
-  { // 採用
+  { // 採用: 正解は誤答の平均の3倍だが、差は4字(5字未満)なので捨てない
+    // (2026-12-10、短い選択肢まで捨てていた決まりに差の下限を足した)
     target: 'would',
     question: '「I would rather stay home(むしろ家にいたい)」における would の本質的な働きとして、最も適切なものを1つ選びなさい。',
     choices: [
-      { opt: 'A', text: '過去の習慣を表す' },
-      { opt: 'B', text: '控えめな意向を表す' },
-      { opt: 'C', text: '未来の予定を断定する' },
+      { opt: 'A', text: '習慣' },
+      { opt: 'B', text: '控えめな意向' },
+      { opt: 'C', text: '断定' },
     ],
     correct_opt: 'B',
     core_image: '仮定の距離を置いて、意向を控えめに示す。',
@@ -334,6 +335,9 @@ check(lastRequestBody?.generationConfig?.responseMimeType === 'application/json'
   check(would.answer_ja === '' && would.why.includes('控えめ'),
     '日本語訳は空(解答が日本語のため)、Whyにはコアイメージが入る',
     `answer_ja: ${would.answer_ja} / why: ${would.why}`);
+  check((would?.answer || '').includes('控えめな意向'),
+    '短い選択肢は、比が1.4倍以上でも差が5字未満なら捨てない',
+    `3問目: ${would.answer}`);
 }
 
 console.log(failures

@@ -877,7 +877,7 @@ def _prefix_answer_with_correct_opt(answer: str, choices: list, correct_opt: str
 # 試作(gemini-3.5-flash-lite、4テーマ×2回)で見えた弱点は、プロンプトで
 # 頼むだけでは守られなかったので、ここで機械的に確かめる:
 #   - 正解の位置が(B)に偏る(9問中7問)        → 位置はこちらで並べ替える
-#   - 正解の選択肢だけが長く詳しい             → 他の平均の1.4倍以上なら捨てる
+#   - 正解の選択肢だけが長く詳しい             → 他の平均の1.4倍以上かつ5字以上長ければ捨てる
 #   - 接頭辞・接尾辞や語源の説明は作り話になる → targetが「-」で始まる/終わるものは捨てる
 #   - 問題文に英語の語句が入らない            → 「英語(和訳)」が無ければ捨てる
 #   - 例文の英語が誤っている(unlessが抜けた)  → 問題文の英語を含まない例文は捨てる
@@ -900,6 +900,9 @@ _OPT_LETTERS = "ABCD"
 # 問題が 26字/34字/45字(正解) = 平均の1.5倍で出た)。試作で良いと判断した
 # 問題はどれも1.3倍未満だった。
 _MAX_CORRECT_LENGTH_RATIO = 1.4
+# 比だけだと短い選択肢(正解7字・誤答5字)まで捨てるので、差の下限も見る
+# (2026-12-10、相談役の23。両方を満たす時だけ捨てる)。
+_MIN_CORRECT_LENGTH_DIFF = 5
 
 
 def _english_phrase_in_question(question: str) -> str:
@@ -965,7 +968,10 @@ def _meaning_note_from_raw(raw, seed_text: str):
         return None
     texts = [str(c["text"]).strip() for c in choices]
     others = [len(t) for t, o in zip(texts, opts) if o != correct]
-    if len(texts[opts.index(correct)]) >= _MAX_CORRECT_LENGTH_RATIO * (sum(others) / len(others)):
+    correct_len = len(texts[opts.index(correct)])
+    others_avg = sum(others) / len(others)
+    if (correct_len >= _MAX_CORRECT_LENGTH_RATIO * others_avg
+            and correct_len - others_avg >= _MIN_CORRECT_LENGTH_DIFF):
         return None
 
     order = _seeded_permutation(len(choices), seed_text)

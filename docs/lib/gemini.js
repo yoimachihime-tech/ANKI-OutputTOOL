@@ -16,7 +16,7 @@
 
 import {
   recordRequest, learnDailyQuotaLimit, usageSummary, quotaDateString,
-} from './quota.js?v=20261209e';
+} from './quota.js?v=20261210a';
 
 const ENDPOINT_TMPL =
   'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
@@ -723,6 +723,8 @@ const OPT_LETTERS = 'ABCD';
 // 正解の選択肢が誤答の平均の何倍以上長ければ捨てるか
 // (gemini_client._MAX_CORRECT_LENGTH_RATIO と同じ。経緯もそちら)。
 const MAX_CORRECT_LENGTH_RATIO = 1.4;
+// 差の下限(gemini_client._MIN_CORRECT_LENGTH_DIFF と同じ)。比と差の両方を満たす時だけ捨てる。
+const MIN_CORRECT_LENGTH_DIFF = 5;
 
 /** 意味・本質問題のitemか(解答が日本語なので音声を付けない判定に使う)。 */
 export function isMeaningItem(item) {
@@ -790,7 +792,9 @@ function meaningNoteFromRaw(raw, seedText) {
   const lengths = choices.map((c) => [...String(c.text).trim()].length);
   const others = lengths.filter((_, i) => opts[i] !== correct);
   const othersAvg = others.reduce((a, b) => a + b, 0) / others.length;
-  if (lengths[opts.indexOf(correct)] >= MAX_CORRECT_LENGTH_RATIO * othersAvg) return null;
+  const correctLen = lengths[opts.indexOf(correct)];
+  if (correctLen >= MAX_CORRECT_LENGTH_RATIO * othersAvg
+      && correctLen - othersAvg >= MIN_CORRECT_LENGTH_DIFF) return null;
 
   const order = seededPermutation(choices.length, seedText);
   const mapping = {};
