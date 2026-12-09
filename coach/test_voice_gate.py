@@ -112,7 +112,14 @@ def main():
         ok("状態に保留にしたカードが入る", set(v51c) <= held)
         col.sched.suspend_cards(col.db.list("select id from cards where nid = ?", s51))  # 物語を手で保留
         pb = vg.plan(col, rules, held)
-        ok("(1) 物語を手で保留にしたら声は待たない", v51 in [n for n, _c in pb["free"]], str(pb))
+        ok("(1) 物語を全部手で保留(飛ばした)にしたら声も待たせたまま",
+           v51 not in [n for n, _c in pb["free"]] and pb["skipped"] == [v51], str(pb))
+        s51c = col.db.list("select id from cards where nid = ?", s51)
+        learn(col, s51)
+        col.sched.suspend_cards(s51c)  # 学んでから保留 = 飛ばしたのではない
+        pb2 = vg.plan(col, rules, held)
+        ok("(1) 学んでから保留にした物語なら声は出す", v51 in [n for n, _c in pb2["free"]] and not pb2["skipped"], str(pb2))
+        col.db.execute("update cards set type = 0, queue = 0 where nid = ?", s51)
         col.sched.unsuspend_cards(col.db.list("select id from cards where nid = ?", s51))
         n51 = col.get_note(v51)
         n51.remove_tag(tag)

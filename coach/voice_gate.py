@@ -56,19 +56,26 @@ def save_held(path: str, held: set) -> None:
 def plan(col, rules: dict, held_cids: set = frozenset()) -> dict:
     """{"hold": [(nid, [cid...])], "free": [(nid, [cid...])], "lone": [nid...], "untag": [nid...]}"""
     tag = rules["待ちの札"]
-    out = {"hold": [], "free": [], "lone": [], "untag": []}
+    out = {"hold": [], "free": [], "lone": [], "untag": [], "skipped": []}
     for row in rules.get("後に出す", []):
         before = col.models.by_name(row["前の型"])
         after = col.models.by_name(row["後の型"])
         if not before or not after:
             continue
         open_keys = {}
+        skipped_keys = set()
         for nid in col.db.list("select id from notes where mid = ?", before["id"]):
             k = _pair_key(col, col.get_note(nid), row["組の欄"], row["組の札の頭"])
             if k is None:
                 continue
             new_left = col.db.scalar("select count() from cards where nid = ? and type = 0 and queue != -1", nid) or 0
-            open_keys[k] = open_keys.get(k, False) or bool(new_left)
+            # 物語のカードが全部「新規のまま保留」= 手で飛ばした物語。声も待たせたまま
+            # (2026-12-10 ユーザーの判断 voice-skip-story)
+            states = col.db.all("select type, queue from cards where nid = ?", nid)
+            skipped = bool(states) and all(t == 0 and q == -1 for t, q in states)
+            if skipped:
+                skipped_keys.add(k)
+            open_keys[k] = open_keys.get(k, False) or bool(new_left) or skipped
         for nid in col.db.list("select id from notes where mid = ?", after["id"]):
             note = col.get_note(nid)
             cards = col.db.all("select id, type, queue from cards where nid = ?", nid)
@@ -88,6 +95,8 @@ def plan(col, rules: dict, held_cids: set = frozenset()) -> dict:
                     out["free"].append((nid, mine))
                 continue
             if open_keys[k]:
+                if k in skipped_keys:
+                    out["skipped"].append(nid)
                 live = [c for c, _t, q in cards if q != -1]
                 if live:  # 札の無い保留(手で止めた物)は live が空 = 触らない
                     out["hold"].append((nid, live))
@@ -160,6 +169,8 @@ def main(argv=None) -> None:
         n_free = sum(len(cs) for _n, cs in p["free"])
         if p["lone"]:
             common.log(f"声の待ち: 組の物語が見つからない声のノート {len(p['lone'])} 件(触りません)")
+        if p["skipped"]:
+            common.log(f"声の待ち: 物語を全部保留(飛ばした)にした組の声 {len(p['skipped'])} 件は待たせたまま")
         if not p["hold"] and not p["free"] and not p["untag"]:
             common.log("声の待ち: 変える物はありません")
             return
