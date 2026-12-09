@@ -50,8 +50,8 @@ GOOD = {
                      "choices": ["objected", "opposed to", "opposed"], "answer": "opposed"},
     "blank": {"ja": "会場が満員だったので何百人も断られた。", "sentence": "Hundreds of people were ___ because the hall was full.",
               "answer": "turned away"},
-    "say": {"pattern": "get back to + 人", "topics": ["上司に返事を待ってもらう", "友だちの誘いに後で答える"],
-            "samples": ["I'll get back to you tomorrow.", "Can I get back to you on that?"], "checks": ["人を入れた", "時を入れた"]},
+    "say": {"pattern": "get back to + 人", "ja": "明日あなたに折り返し連絡します。", "answer": "I'll get back to you tomorrow.",
+            "checks": ["人を入れた", "時を入れた"]},
     "meaning": {"word": "get back to", "example": "Let me get back to you later.", "answer": "後で連絡する"},
 }
 
@@ -214,7 +214,7 @@ def t_make_item():
     s = Script(lambda sc: good_answer(sc, blank=leak), "これは JSON ではない")
     it = mk(s)
     ok("作り直しの答えが読めなければその面を外す", len(s.prompts) == 2 and [f["form"] for f in it["faces"]] == ["discriminate", "say"])
-    dup = dict(GOOD["say"], samples=["Hundreds of people were turned away because the hall was full.", "x y z."])
+    dup = dict(GOOD["say"], answer="Hundreds of people were turned away because the hall was full.", pattern="turn away + 人")
     s = Script(lambda sc: good_answer(sc, say=dup))
     it = mk(s)
     ok("K4 ほかの面と同じ文は作り直す", it["redone"] == ["say"] and len(it["faces"]) == 3)
@@ -924,7 +924,8 @@ def t_k3():
         it = mk(s)
         ok("K3 作り直しが無ければ呼び出しは 2 回(作る 1・K3 1)", len(s.prompts) == 1 and len(s.k3_prompts) == 1
            and len(it["faces"]) == 3 and not it["dropped"], f"{len(s.prompts)} {len(s.k3_prompts)}")
-        ok("K3 にかけるのは見分ける・穴だけ(場面で言うは外)", forms_of(s.k3_schemas[0]) == ["discriminate", "blank"])
+        ok("K3 にかけるのは見分ける・穴・場面で言う(2026-12-09 から決まった 1 文)",
+           forms_of(s.k3_schemas[0]) == ["discriminate", "blank", "say"])
         p = s.k3_prompts[0]
         ok("K3 の頼みに穴の答え・見本・作る頼みを入れない(表に見える物だけ)",
            "turned away" not in p and "I'll get back to you tomorrow." not in p and "MATERIAL-X" not in p
@@ -946,10 +947,30 @@ def t_k3():
         s = Script(k3=["これは JSON ではない"])
         it = mk(s)
         ok("K3 の答えが読めない時は落とさない(判定できず)", len(it["faces"]) == 3 and not it["redone"]
-           and it["k3"]["unjudged"] == ["discriminate", "blank"])
+           and it["k3"]["unjudged"] == ["discriminate", "blank", "say"])
         s = Script()
         it = mk(s, kind="表現")
-        ok("表現は穴だけを K3 に", forms_of(s.k3_schemas[0]) == ["blank"] and len(it["faces"]) == 2)
+        ok("表現は穴と場面で言うを K3 に", forms_of(s.k3_schemas[0]) == ["blank", "say"] and len(it["faces"]) == 2)
+        # 場面で言う = 型 + 日本語の 1 文 → 英文 1 つ(2026-12-09)
+        p = s.k3_prompts[0]
+        ok("K3 の場面で言うは型・日本語・語の数だけを見せる(答えとチェックは見せない)",
+           "get back to + 人" in p and "明日あなたに折り返し連絡します。" in p and "(6 語)" in p
+           and "I'll get back to you tomorrow." not in p and "人を入れた" not in p, p[-300:])
+        s = Script(k3=[lambda sc: solve_answer(sc, say={"answer": "I will get back to you tomorrow"})])
+        it = mk(s, kind="表現")
+        ok("K3 場面で言うの短縮形・句読点の違いは同じ(作り直さない)", not it["redone"] and len(it["faces"]) == 2, str(it["k3"]))
+        other = lambda sc: solve_answer(sc, say={"answer": "I'll contact you again tomorrow."})  # noqa: E731
+        s = Script(k3=[other])
+        it = mk(s, kind="表現")
+        ok("K3 場面で言うの答えが違えば作り直す(理由に AI の答え)", it["redone"] == ["say"] and len(s.k3_prompts) == 2
+           and "I'll contact you again tomorrow." in s.prompts[1] and forms_of(s.k3_schemas[1]) == ["say"], str(it["k3"]))
+        s = Script(k3=[other, other])
+        it = mk(s, kind="表現")
+        ok("K3 場面で言うを作り直しても違えば外す", [f["form"] for f in it["faces"]] == ["blank"]
+           and it["dropped"][0][0] == "say" and "K3 AI の答え" in it["dropped"][0][1][0], str(it["dropped"]))
+        face = dict(GOOD["say"], form="say")
+        ok("K3 場面で言うの答えが無ければ判定できず(None)", wm.judge_solved(face, {"answer": ""}) is None)
+        ok("K3 場面で言うの言い換えは違う", wm.judge_solved(face, {"answer_text": "I'll call you back tomorrow."}) != [])
         face = dict(GOOD["discriminate"], form="discriminate", choices=["objected", "opposed", "opposed to"])
         ok("K3 記号だけの答え(B)は見せた並びの選択肢", wm.judge_solved(face, {"answer": "B"}) == []
            and wm.judge_solved(face, {"answer": "(A)"})[0].startswith("K3 AI の答え「objected」"))
@@ -1534,7 +1555,7 @@ def t_r3():
         s = Script(k3=[lambda sc: (_ for _ in ()).throw(gc.GeminiClientError("空"))])
         it = mk(s)
         ok("R4 作る途中の K3 で空の返事でも、そのノートは作れる", len(it["faces"]) == 3
-           and it["k3"]["unjudged"] == ["discriminate", "blank"])
+           and it["k3"]["unjudged"] == ["discriminate", "blank", "say"])
 
         def call_err(*a, **k):
             raise gc.GeminiCallError("上限")
@@ -1572,7 +1593,7 @@ def t_r3():
         mk(Script(lambda sc: good_answer(sc, blank=dup)), kind="あなたの英文の誤り")
         line = wm.stats_line("試し")
         ok("R10 関所の数の 1 行: 件数・判定なし・K4 の作り直し・種類ごと(あなたの英文の誤り)",
-           "AI で作った 2 件" in line and "判定なし 2" in line and "K4 作り直し 1 面" in line
+           "AI で作った 2 件" in line and "判定なし 3" in line and "K4 作り直し 1 面" in line
            and "あなたの英文の誤り 1 件: 作り直し 1 面" in line, line)
         wm.reset_stats()
         ok("R10 何も作らなければ 1 行を出さない", wm.stats_line("試し") == "")
@@ -1805,10 +1826,37 @@ def t_e4():
        == [c["nid"] for c in cands(40, 373)[:8]])
 
 
+def t_say_label():
+    """場面で言うを決まった 1 文にした(2026-12-09)。札の文字はそのまま = 見分ける所は今のまま動く。"""
+    print("--- 場面で言う(決まった 1 文)の札と見分け")
+
+    def label():
+        import ast
+        import glob
+        face = dict(GOOD["say"], form="say")
+        front, back, say = wt.FORMS["say"](face)
+        ok("表は型・日本語の 1 文・語の数。お題と答えは無い", "get back to + 人" in front and "明日あなたに折り返し連絡します。" in front
+           and "(6 語)" in front and "topics" not in front and "get back to you" not in front, front)
+        ok("裏は答えの見出しとチェック・FnSay は答えの英文", "答え" in back and "人を入れた" in back and say == face["answer"], back)
+        v = {f"F{n}Front": "" for n in range(1, 5)}
+        v["F2Front"] = front
+        ok("札の文字で今も「場面で言う」と見分けられる", wt.face_form(v, 2) == "say")
+        users = []
+        for path in sorted(glob.glob(os.path.join(HERE, "*.py"))):
+            if os.path.basename(path).startswith("test_"):
+                continue
+            tree = ast.parse(open(path, encoding="utf-8").read())
+            users += [(os.path.basename(path), n.lineno) for n in ast.walk(tree)
+                      if isinstance(n, ast.Constant) and n.value == "場面で言う"]
+        ok("札の文字「場面で言う」をコードで使うのは weak_type だけ(FORM_LABEL)",
+           [u[0] for u in users] == ["weak_type.py"], str(users))
+    guard("場面で言うの札", label)
+
+
 def main():
     for t in (t_table, t_tts_fields, t_make_item, t_capture, t_open_rules, t_small_col, t_scripts_guard,
               t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes, t_k3, t_j, t_k, t_l, t_b_g, t_e, t_scripts_sync,
-              t_r1, t_r2, t_r3, t_r6, t_r8, t_e4):
+              t_r1, t_r2, t_r3, t_r6, t_r8, t_e4, t_say_label):
         t()
     print("全部 OK" if not BAD else f"NG {BAD}")
     shutil.rmtree(TMP, ignore_errors=True)

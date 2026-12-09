@@ -26,17 +26,8 @@
       {
        "form": "say",
        "pattern": "get back to + 人",
-       "topics": [
-        "上司に確認を取ってから返事をする場面",
-        "明日中にメールで回答すると伝える場面",
-        "資料を確認のうえ電話し直すと伝える場面",
-        "予定を確認して後ほど連絡すると伝える場面"
-       ],
-       "samples": [
-        "I will get back to you by tomorrow.",
-        "Let me check the details and get back to you soon.",
-        "He will get back to you after the meeting."
-       ],
+       "ja": "明日までにあなたに折り返し連絡します。",
+       "answer": "I will get back to you by tomorrow.",
        "checks": [
         "to を忘れていないか",
         "相手を正しく後ろに置けているか"
@@ -78,17 +69,8 @@
       {
        "form": "say",
        "pattern": "be supposed to + 動詞の原形",
-       "topics": [
-        "電車の中で、もうすぐ到着するはずだと友人に伝えるとき",
-        "上司から、今日中にその報告書を完成させることになっていると言われたとき",
-        "天気予報では午後から雨が降り出すはずだと言いたいとき",
-        "映画館で、チケットは事前にオンラインで予約するルールになっていると説明するとき"
-       ],
-       "samples": [
-        "The train is supposed to arrive in five minutes.",
-        "I am supposed to finish this report by this evening.",
-        "It is supposed to rain this afternoon."
-       ],
+       "ja": "その電車はあと5分で着くことになっている。",
+       "answer": "The train is supposed to arrive in five minutes.",
        "checks": [
         "be 動詞が主語に合わせて正しく使えましたか",
         "そのあとに動詞の原形を続けられましたか"
@@ -142,17 +124,8 @@
       {
        "form": "say",
        "pattern": "have lived in + 場所 + for + 期間",
-       "topics": [
-        "今の街に住み始めた長さについて話すとき",
-        "海外に滞在している期間を伝えるとき",
-        "今の家に住んでいる年数を答えるとき",
-        "田舎町での暮らしの長さを説明するとき"
-       ],
-       "samples": [
-        "I have lived in London for three years.",
-        "We have lived here for a long time.",
-        "They have lived in Tokyo for six months."
-       ],
+       "ja": "私はロンドンに3年間住んでいます。",
+       "answer": "I have lived in London for three years.",
        "checks": [
         "期間を表す表現の前で for を使えていますか",
         "現在完了形と期間の組み合わせがスムーズに言えましたか"
@@ -205,17 +178,8 @@
       {
        "form": "say",
        "pattern": "look forward to + ing",
-       "topics": [
-        "来週のパーティーが待ち遠しいと伝えるとき",
-        "新しいプロジェクトの開始を楽しみにしていると伝えるとき",
-        "週末に友人へ会うのが楽しみだと伝えるとき",
-        "夏休みの旅行を心待ちにしていると伝えるとき"
-       ],
-       "samples": [
-        "I am looking forward to seeing you at the party.",
-        "She is looking forward to starting the new project.",
-        "We are looking forward to visiting Japan next month."
-       ],
+       "ja": "パーティーであなたに会えるのを楽しみにしています。",
+       "answer": "I am looking forward to seeing you at the party.",
        "checks": [
         "to の後ろに動詞の ing 形を続けられたか",
         "楽しみにしている気持ちが自然な発音で伝えられたか"
@@ -268,17 +232,8 @@
       {
        "form": "say",
        "pattern": "be interested in + 名詞",
-       "topics": [
-        "新しい趣味やスポーツに興味があると言いたいとき",
-        "相手がどんな音楽のジャンルに興味があるか尋ねるとき",
-        "歴史の本を読むことにとても興味があると伝えるとき",
-        "その美術館の特別な展覧会に興味があると言いたいとき"
-       ],
-       "samples": [
-        "I am interested in learning to play the guitar.",
-        "Are you interested in Japanese art?",
-        "My brother is interested in ancient history."
-       ],
+       "ja": "私はギターを弾けるようになることに興味がある。",
+       "answer": "I am interested in learning to play the guitar.",
        "checks": [
         "主語が人のときに interested を使えたか",
         "in のあとに名詞や動名詞を正しく続けられたか"
@@ -334,17 +289,8 @@
       {
        "form": "say",
        "pattern": "suggest that + 主語 + 動詞の原形",
-       "topics": [
-        "同僚に新しい計画を始めるよう提案する",
-        "友人にこの本を読むように勧める",
-        "上司に予算を見直すよう提案する",
-        "家族に週末は家で休むよう言う"
-       ],
-       "samples": [
-        "I suggest that we start the project early.",
-        "She suggested that he read this novel.",
-        "They suggested that I take a day off."
-       ],
+       "ja": "私たちがその計画を早めに始めることを、私は提案します。",
+       "answer": "I suggest that we start the project early.",
        "checks": [
         "suggest の後ろに人を直接置いていないか",
         "that 節のなかの動詞が適切な形になっているか"

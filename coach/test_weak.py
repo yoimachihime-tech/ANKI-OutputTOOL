@@ -11,6 +11,8 @@ import weak_type as wt  # noqa: E402
 
 D = lambda s, ch, a, ja="日本語の文。": {"form": "discriminate", "ja": ja, "sentence": s, "choices": ch, "answer": a}  # noqa: E731
 B = lambda s, a, ja="日本語の文。": {"form": "blank", "ja": ja, "sentence": s, "answer": a}  # noqa: E731
+S = lambda a, ja="明日あなたに折り返し連絡します。", pattern="get back to + 人": {  # noqa: E731
+    "form": "say", "pattern": pattern, "ja": ja, "answer": a, "checks": ["c"]}
 # (名前, 面, 落ちる関所の頭の集合)。空の集合 = 通るべき
 FACE_CASES = [
     ("見分ける・正しい", D("The residents ___ the new fee.", ["object", "oppose", "are opposed"], "oppose"), set()),
@@ -27,11 +29,19 @@ FACE_CASES = [
     ("穴・穴が 2 つ", B("I ___ and ___.", "go"), {"K3"}),
     ("穴・Most(文の頭)", B("___ students come by bus.", "Most"), set()),
     ("穴・1 文字の答えはヒントで見せない", B("I saw ___ film.", "a"), set()),
+    # 場面で言う = 型 + 日本語の 1 文 → 英文 1 つ(2026-12-09 のユーザーの頼み)
+    ("言う・正しい", S("I'll get back to you tomorrow."), set()),
+    ("言う・日本語に答えの語が見える", S("I'll get back to you tomorrow.", ja="明日 back します。"), {"K1"}),
+    ("言う・型の語を使っていない", S("I'll call you tomorrow."), {"K3"}),
+    ("言う・答えが 2 文", S("I'll get back to you. Please wait here."), {"K3"}),
+    ("言う・答えが長い", S("I " + "really " * 20 + "will get back to you."), {"K2"}),
+    ("言う・不規則な形でも型の語がある(went before)",
+     S("The plan went before the board last week.", ja="その計画は先週、役員会にかけられた。", pattern="go before + 権威ある相手"), set()),
+    ("言う・型に 4 文字以上の語が無ければ型は見ない", S("It is up to you.", ja="それはあなた次第です。", pattern="be up to + 人"), set()),
 ]
 ITEM_CASES = [
     ("K4 面どうしで同じ文", {"faces": [B("Let me check and ___ you.", "get back to"),
-                                     {"form": "say", "pattern": "get back to", "topics": ["a"],
-                                      "samples": ["Let me check and get back to you.", "x"], "checks": ["c"]}]}, {"K4"}),
+                                     S("Let me check and get back to you.")]}, {"K4"}),
     ("K4 元の文と同じ", {"original": "I'm looking forward to seeing you next week.",
                        "faces": [D("I'm looking forward to ___ you next week.", ["see", "seeing"], "seeing")]}, {"K4"}),
     ("K4 違う文なら通る", {"faces": [D("I'm looking forward to ___ you.", ["see", "seeing"], "seeing"),
@@ -59,10 +69,39 @@ ITEM_CASES = [
         D("I have lived here ___ five years.", ["since", "for"], "for"), B("She has been busy ___ Monday.", "since")]}, set()),
     ("K4 場面で言う(答えの語が無い)は数えない", {"faces": [
         B("Let me check and ___ you.", "get back to"),
-        {"form": "say", "pattern": "get back to", "topics": ["a"], "samples": ["I'll call you back tomorrow.", "x"],
-         "checks": ["c"]}]}, set()),
+        S("I'll call you back tomorrow.")]}, set()),
     ("K6 文法の直しは通る", {"original": "I have lived here since three years.", "corrected": "I have lived here for three years.",
                           "faces": [D("We have known her ___ ten years.", ["since", "for"], "for")]}, set()),
+]
+
+
+# 同じ英文とみなすか(K3 の場面で言うの比べ。2026-12-09。作る前に手で付けた正解の組)
+SAME_CASES = [
+    ("I'll get back to you tomorrow.", "I will get back to you tomorrow"),
+    ("It's supposed to rain this afternoon.", "It is supposed to rain this afternoon."),
+    ("She's finished the report.", "She has finished the report."),
+    ("I can't go.", "I cannot go."),
+    ("I can't go.", "I can not go"),
+    ("We won't stop.", "We will not stop."),
+    ("THE TRAIN IS LATE!", "the train is late."),
+    ("This well-known shop is busy.", "This well known shop is busy"),
+    ("Let's go home.", "Let us go home."),
+    ("I\u2019m looking forward to it.", "I am looking forward to it."),
+    ("He'd already left.", "He had already left."),
+    ("  I  object to   working late. ", "I object to working late."),
+    ("John's car is red.", "John's car is red."),
+]
+DIFF_CASES = [
+    ("I'll go.", "I go."),
+    ("She has finished.", "She had finished."),
+    ("This park lends itself to walks.", "This park lend itself to walks."),
+    ("I object to increasing our hours.", "I object to increase our hours."),
+    ("The new bill will go before parliament tomorrow.", "The new bill goes before parliament tomorrow."),
+    ("I'd go.", "I will go."),
+    ("He's gone.", "He was gone."),
+    ("I can go.", "I can't go."),
+    ("This layout lends itself to easy team communication.", "This arrangement lends itself to easy communication within the team."),
+    ("We may as well walk home.", "We might as well walk home."),
 ]
 
 
@@ -90,6 +129,12 @@ def main():
         got = g.fix_kind(o, c) if hasattr(g, "fix_kind") else "なし"
         bad += got != want
         print(("OK " if got == want else "NG ") + f"直しの分け: {o} → {c}: 欲しい {want!r} / 出た {got!r}")
+    same = getattr(g, "same_sentence", None)
+    for a, b in SAME_CASES + DIFF_CASES:
+        want = (a, b) in SAME_CASES
+        got = same(a, b) if same else None
+        bad += got != want
+        print(("OK " if got == want else "NG ") + f"同じ英文: {a!r} / {b!r}: 欲しい {want} / 出た {got}")
     pairs = [("He go to school.", "He goes to school.", ("go", "goes")),
              ("I Walk there.", "I walked there.", ("walk", "walked"))]
     for o, c, want in pairs:

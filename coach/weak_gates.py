@@ -14,6 +14,10 @@ LIMITS = {
     "blank_max_words": 3,  # K3
     "small_fix_chars": 2,  # K6:元の文と直した文の違い(大小・句読点を除く)がこの文字数以下 = 小さい直し(数えて決める)
     "same_sentence_ratio": 0.85,  # K4:これ以上似た文は「同じ文」
+    # 場面で言う(型 + 日本語の 1 文 → 英文 1 つ。2026-12-09 のユーザーの頼み)
+    "say_max_words": 18,  # K2:答えの英文の語の数
+    "pattern_min_word": 4,  # K3:型の英語の語のうち、この文字数以上の語を「型の語」として答えの中に探す
+    "pattern_min_hits": 1,  # K3:型の語が答えにこの数以上あれば「型を使っている」(型にそういう語が無ければ見ない)
 }
 WORD_RE = re.compile(r"[A-Za-z']+")
 
@@ -44,7 +48,9 @@ def shown_front(face: dict) -> str:
         return face["ja"] + " " + face["sentence"]
     if f == "blank":
         return face["ja"] + " " + wt.fill(face["sentence"], wt.hint_for(face["answer"]))
-    return ""  # say(型を見せて使う面)・meaning(英語の語が問い)は K1 の外
+    if f == "say":
+        return face["ja"]  # 型は見せて使う物なので外す。日本語の 1 文に答えの英語が出てはいけない
+    return ""  # meaning(英語の語が問い)は K1 の外
 
 
 def _front_len(face: dict) -> int:
@@ -54,7 +60,7 @@ def _front_len(face: dict) -> int:
     if f == "blank":
         return len(face["ja"]) + len(face["sentence"])
     if f == "say":
-        return len(face["pattern"]) + max(len(t) for t in face["topics"])
+        return len(face["pattern"]) + len(face["ja"])
     return len(face["word"]) + len(face["example"])
 
 
@@ -63,7 +69,7 @@ def _sentences(face: dict) -> list:
     if f in ("discriminate", "blank"):
         return [wt.fill(face["sentence"], face["answer"])]
     if f == "say":
-        return list(face["samples"])
+        return [face["answer"]]
     return [face["example"]]
 
 
@@ -80,17 +86,87 @@ def _similar(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(None, " ".join(_words(a)), " ".join(_words(b))).ratio() >= LIMITS["same_sentence_ratio"]
 
 
+SENTENCE_BREAK_RE = re.compile(r"[.!?]+[\"')]*\s+\S")
+
+
+def pattern_words(pattern: str) -> list:
+    """型の英語の語のうち、答えの中に探す語(LIMITS の pattern_min_word 文字以上。置き場の印は日本語で書く決まり)。"""
+    return [w for w in _words(pattern) if len(w.strip("'")) >= LIMITS["pattern_min_word"]]
+
+
+def uses_pattern(pattern: str, answer: str) -> bool:
+    """答えが型を使っているか。型の語の頭 max(3, 長さ−2) 文字で答えの語を探す(lend → lends・lent、
+    alleged → allege… = 語の変化を表で持たない)。型の語が pattern_min_hits 以上あれば使っている。型の語が無ければ見ない。"""
+    want = pattern_words(pattern)
+    if not want:
+        return True
+    have = _words(answer)
+    hits = sum(1 for w in want if any(h.startswith(w[:max(3, len(w) - 2)]) for h in have))
+    return hits >= min(LIMITS["pattern_min_hits"], len(want))
+
+
+def _say_problems(face: dict) -> list:
+    why = []
+    n = len(face["answer"].split())
+    if n > LIMITS["say_max_words"]:
+        why.append(f"K2 答えが長い: {n} 語")
+    if SENTENCE_BREAK_RE.search(face["answer"].strip()):
+        why.append("K3 答えが 1 文でない")
+    if not uses_pattern(face["pattern"], face["answer"]):
+        why.append(f"K3 答えに型の語が無い: {', '.join(pattern_words(face['pattern']))}")
+    return why
+
+
+# 同じ英文とみなす決まり(場面で言うの K3。2026-12-09)。大小・句読点・空白を外し、短縮形を開く。
+# 開き方が 2 つ以上ある短縮形('d・'s)は、どれかで合えば同じ。英語の書き方の決まりなので、新しい語が出ても足さない
+CONTRACTION_WHOLE = {"won't": [("will", "not")], "can't": [("can", "not")], "cannot": [("can", "not")],
+                     "shan't": [("shall", "not")]}
+CONTRACTION_TAIL = [("n't", [("not",)]), ("'ll", [("will",)]), ("'re", [("are",)]), ("'ve", [("have",)]),
+                    ("'m", [("am",)]), ("'d", [("would",), ("had",)]), ("'s", [None, ("is",), ("has",), ("us",)])]
+MAX_READINGS = 256  # 開き方の組の数の上限(越えたら残りの短縮形は 1 つ目の開き方だけ)
+
+
+def _token_readings(tok: str) -> list:
+    if tok in CONTRACTION_WHOLE:
+        return CONTRACTION_WHOLE[tok]
+    for tail, alts in CONTRACTION_TAIL:
+        if tok.endswith(tail) and len(tok) > len(tail):
+            base = tok[: -len(tail)]
+            return [(tok,) if a is None else (base,) + a for a in alts]
+    return [(tok,)]
+
+
+def sentence_readings(text: str) -> set:
+    """英文を、比べる語の並びの組(短縮形の開き方ごと)にする。"""
+    t = (text or "").lower().replace("’", "'").replace("‘", "'")
+    tokens = [w.strip("'") for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)*", t)]
+    out = [()]
+    for tok in tokens:
+        alts = _token_readings(tok)
+        if len(out) * len(alts) > MAX_READINGS:
+            alts = alts[:1]
+        out = [o + a for o in out for a in alts]
+    return set(out)
+
+
+def same_sentence(a: str, b: str) -> bool:
+    """2 つの英文を同じとみなすか(大小・句読点・空白・短縮形の違いだけなら同じ)。"""
+    return bool(sentence_readings(a) & sentence_readings(b))
+
+
 def check_face(face: dict) -> list:
     """1 つの面の関所(K1・K2・K3)。落ちる理由の一覧(空なら通る)。"""
     why = []
     if face["form"] in ("discriminate", "blank") and face["sentence"].count(wt.BLANK) != 1:
         return [f"K3 文の穴({wt.BLANK})が 1 つでない"]  # 崩れた面はほかの関所を見ずに落とす
-    leaks = _leaks(face.get("answer", ""), shown_front(face)) if face["form"] in ("discriminate", "blank") else []
+    leaks = _leaks(face.get("answer", ""), shown_front(face)) if face["form"] in ("discriminate", "blank", "say") else []
     if leaks:
         why.append(f"K1 表に答えの語が見える: {', '.join(leaks)}")
     n = _front_len(face)
     if n > LIMITS["front_chars"][face["form"]]:
         why.append(f"K2 表が長い: {n} 字")
+    if face["form"] == "say":
+        why += _say_problems(face)
     if face["form"] == "blank" and len(face["answer"].split()) > LIMITS["blank_max_words"]:
         why.append(f"K3 穴が {len(face['answer'].split())} 語")
     if face["form"] == "discriminate":

@@ -131,10 +131,11 @@ DUMMY = {
                        '<ul class="opts"><li>(A) come</li><li>(B) came</li><li>(C) to come</li></ul>',
             "F1Back": '<div class="ans">(A) come</div>', "F1Say": "He suggested that I come early.[sound:mk_dummy_s.mp3]"},
            {"Key": "mk-dummy-2", "Kind": "表現", "Why": "「〜するのに慣れている」は be used to の後を -ing に。", "Source": "見本(ダミー)",
-            "F1Front": '<span class="tag">場面で言う</span><div class="en">型:be used to doing</div><div class="ja">お題(日替わり):</div>'
-                       '<ul class="topics"><li>早起きについて</li><li>今の仕事について</li><li>辛い食べ物について</li></ul>'
-                       '<div class="hint">自分の 1 文を声に出す</div>',
-            "F1Back": '<div class="ja">見本</div><div class="more"><div class="en">She is used to working late.</div>'
+            # 場面で言う = 型 + 日本語の 1 文 → 決まった英文 1 つ(2026-12-09。weak_type._say が描く形)
+            "F1Front": '<span class="tag">場面で言う</span><div class="ja">型:be used to + -ing</div>'
+                       '<div class="en">私は早起きに慣れている。</div>'
+                       '<div class="hint">型を使って、この日本語を英語の 1 文で言う(7 語)</div>',
+            "F1Back": '<div class="ja">答え</div><div class="more">'
                       '<ul class="check"><li>to の後が -ing になっているか</li><li>be 動詞を入れたか</li></ul></div>',
             "F1Say": "I am used to getting up early.[sound:mk_dummy_s.mp3]"}],
 }

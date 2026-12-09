@@ -25,10 +25,10 @@ LIST = {"type": "ARRAY", "items": {"type": "STRING"}}
 FORM_SCHEMAS = {
     "discriminate": {"ja": S, "sentence": S, "choices": LIST, "answer": S},
     "blank": {"ja": S, "sentence": S, "answer": S},
-    "say": {"pattern": S, "topics": LIST, "samples": LIST, "checks": LIST},
+    "say": {"pattern": S, "ja": S, "answer": S, "checks": LIST},  # 型 + 日本語の 1 文 → 英文 1 つ(2026-12-09)
     "meaning": {"word": S, "example": S, "answer": S},
 }
-MIN_LIST = {"choices": 2, "topics": 1, "samples": 1, "checks": 1}
+MIN_LIST = {"choices": 2, "checks": 1}
 BOOL = {"type": "BOOLEAN"}
 # K3 の答えの形(面ごと)。AI に表だけを解かせる(2026-12-08 夜)
 SOLVE_FACE = {"answer": S, "answer_text": S, "two_correct": BOOL, "two_correct_reason": S, "mismatch": BOOL, "mismatch_reason": S}
@@ -228,6 +228,10 @@ def solve_text(face: dict) -> str:
         n = len(face["answer"].split())
         return (f"{head}\n日本語訳: {face['ja']}\n英文: {wt.fill(face['sentence'], wt.hint_for(face['answer']))}\n"
                 f"問い: 頭文字と下線の所に入る語({n} 語)を答える")
+    if f == "say":
+        n = len(face["answer"].split())
+        return (f"{head}\n型: {face['pattern']}\n日本語: {face['ja']}\n"
+                f"問い: 型を使って、この日本語を英語の 1 文({n} 語)で言う")
     raise ValueError(f"K3 で解けない面の形: {f}")
 
 
@@ -263,6 +267,10 @@ def judge_solved(face: dict, r) -> list:
     if not raw:
         return flags or None
     got = read_choice(face, raw)
+    if face["form"] == "say":
+        # 決まった 1 文:大小・句読点・空白・短縮形の違いだけなら同じ(weak_gates.same_sentence。言い換えは違う)
+        return flags + ([] if g.same_sentence(got, face["answer"]) else
+                        [f"K3 AI の答え「{got}」が正解「{face['answer']}」と違う(日本語から 1 通りに決まらない)"])
     why = []
     want_w, got_w = g.WORD_RE.findall(face["answer"].lower()), g.WORD_RE.findall(got.lower())
     if face["form"] == "blank" and len(got_w) == len(want_w) and all(

@@ -125,15 +125,16 @@ def _blank(f):
 
 
 def _say(f):
-    topics = "".join(f"<li>{e(t)}</li>" for t in f["topics"])
-    front = (f'<span class="tag">{FORM_LABEL["say"]}</span><div class="en">型:{e(f["pattern"])}</div>'
-             f'<div class="ja">お題(日替わり):</div><ul class="topics">{topics}</ul>'
-             '<div class="hint">自分の 1 文を声に出す</div>')
-    samples = "".join(f'<div class="en">{e(s)}</div>' for s in f["samples"][1:])
+    # 型 + 日本語の 1 文 → 決まった英文 1 つ(2026-12-09 のユーザーの頼み「答えがぶれる問い方をしない」。
+    # 前の日替わりのお題・見本はやめた)。語の数は答えを空白で区切った数
+    n = len(f["answer"].split())
+    front = (f'<span class="tag">{FORM_LABEL["say"]}</span><div class="ja">型:{e(f["pattern"])}</div>'
+             f'<div class="en">{e(f["ja"])}</div>'
+             f'<div class="hint">型を使って、この日本語を英語の 1 文で言う({n} 語)</div>')
     checks = "".join(f"<li>{e(c)}</li>" for c in f["checks"])
-    # 裏の並び:「見本」→ 1 つ目の見本(FnSay・音声つき)→ ほかの見本とチェック(.more は flex の order で後ろ)
-    back = f'<div class="ja">見本</div><div class="more">{samples}<ul class="check">{checks}</ul></div>'
-    return front, back, f["samples"][0]
+    # 裏の並び:「答え」→ 答えの英文(FnSay・音声つき)→ チェック(.more は flex の order で後ろ)
+    back = f'<div class="ja">答え</div><div class="more"><ul class="check">{checks}</ul></div>'
+    return front, back, f["answer"]
 
 
 def _meaning(f):
