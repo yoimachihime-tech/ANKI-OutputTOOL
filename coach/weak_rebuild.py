@@ -1,6 +1,9 @@
-"""03 で何度も忘れたカードを、新しい型「母艦 弱点 v1」で作り直す(夜の組。設計書「03 の作り直し」)。
+"""何度も忘れたカードを、新しい型「母艦 弱点 v1」で作り直す(夜の組。設計書「03 の作り直し」・E4 で 04 にも)。
 
-- 03 とその下(フィルターデッキに入っているカードは家のデッキで数える)の、保留でないカードのうち、忘れ(lapses)が 3 以上(弱点の型は開けた面 = 面 2 以降で 2 以上)。
+- 範囲の行は表 weak_rules.json の rebuild.rows(今は 03・04。行を足すのは表だけ)。
+  その行とその下(フィルターデッキに入っているカードは家のデッキで数える)の、保留でないカードのうち、忘れ(lapses)が 3 以上(弱点の型は開けた面 = 面 2 以降で 2 以上)。
+- 作り直せなかったノート(関所などで max_fails 回落ちた物)は、元のカードを保留で止め、札(tag_stop)を付ける(E4)。
+  止めたことは帳面(stopped)と coach.log に残す。小さい直し(K6)で作らなかった物は止めない(skipped)。
 - 1 日 8 ノートまで(表 weak_rules.json の max_per_day。その日 = Anki の日・区切り 4 時。数は元のノートの札「母艦::作り直し済み::<日付>」で数える)。
 - 元の型ごとの種類と読む欄は表 weak_rules.json の rebuild.sources(新しい型も 1 行で足せる)。表に無い型は飛ばす。
 - 新しいノートは元のカードと同じデッキへ・札「母艦::作り直し」。元のノートは消さず、全カードを保留にして
@@ -47,11 +50,21 @@ def save_state(state: dict, path: str = None) -> None:
     json_store.write_json(path or STATE_PATH, state)
 
 
-def row03_dids(col) -> dict:
-    """03 とその下の家のデッキ(フィルターデッキは除く = 新しいノートの行き先にしない。見直し D)。"""
-    did, name = common.row_deck(col, "03")
-    return {d.id: d.name for d in col.decks.all_names_and_ids()
-            if (d.id == did or d.name.startswith(name + "::")) and not col.decks.get(d.id).get("dyn")}
+def row_dids(col, rows) -> dict:
+    """表の行(03・04 など)とその下の家のデッキ(フィルターデッキは除く = 新しいノートの行き先にしない。見直し D)。
+    行のデッキが 1 つも無い行は飛ばす(2 つ以上は止まる = common.row_deck)。"""
+    out = {}
+    for head in rows:
+        if not any("::" not in d.name and d.name.startswith(head + " ") for d in col.decks.all_names_and_ids()):
+            continue
+        did, name = common.row_deck(col, head)
+        out.update({d.id: d.name for d in col.decks.all_names_and_ids()
+                    if (d.id == did or d.name.startswith(name + "::")) and not col.decks.get(d.id).get("dyn")})
+    return out
+
+
+def rows_label(rules: dict) -> str:
+    return "・".join(rules["rebuild"]["rows"])
 
 
 def anki_day(col) -> str:
@@ -71,7 +84,9 @@ def done_today(col, rb: dict, day: str) -> int:
 def candidates(col, rules: dict, state: dict) -> list:
     """作り直す候補(ノートごとに 1 つ・忘れの多い順)。[{nid, cid, did, model, kind, lapses, guid}]"""
     rb = rules["rebuild"]
-    dids = row03_dids(col)
+    dids = row_dids(col, rb["rows"])
+    if not dids:
+        return []
     q = ",".join(map(str, dids))
     best = {}
     # 家のデッキ(フィルターデッキに入っているカードは odid)で数える(見直し D)
@@ -106,6 +121,30 @@ def pick(col, rules: dict, state: dict, day: str) -> tuple:
     allc = candidates(col, rules, state)
     done = done_today(col, rb, day)
     return allc[: max(0, rb["max_per_day"] - done)], len(allc), done
+
+
+def stop_list(col, rules: dict, state: dict) -> list:
+    """作り直せなかった(帳面の fails が max_fails 以上・小さい直しで作らなかった物は除く)ノートのうち、
+    範囲の行に保留でないカードが残る物。[{nid, guid, model, lapses, cids}](E4:元のカードを保留で止める)"""
+    rb = rules["rebuild"]
+    mx = rb.get("max_fails", 3)
+    dids = row_dids(col, rb["rows"])
+    out = []
+    for g, st in state.items():
+        if not isinstance(st, dict) or st.get("fails", 0) < mx or st.get("skipped") or st.get("stopped"):
+            continue
+        nid = col.db.scalar("select id from notes where guid = ?", g)
+        if not nid:
+            continue
+        cards = col.db.all("select id, case when odid then odid else did end, queue, lapses from cards where nid = ?", nid)
+        if not any(d in dids for _c, d, _q, _l in cards):
+            continue
+        live = [c for c, _d, q, _l in cards if q != -1]
+        if not live:
+            continue
+        out.append({"nid": nid, "guid": g, "model": col.models.get(col.db.scalar("select mid from notes where id = ?", nid))["name"],
+                    "lapses": max(l for _c, _d, _q, l in cards), "cids": live})
+    return sorted(out, key=lambda s: s["nid"])
 
 
 SOUND_RE = re.compile(r"\[sound:[^\]]*\]")
@@ -253,6 +292,7 @@ def make_items(col, picks: list, rules: dict, cfg: dict, state: dict, *, call=No
             continue
         if item.get("skip"):
             st["fails"] = rules["rebuild"].get("max_fails", 3)  # 小さい直し = 作り直さない(もう候補にしない)
+            st["skipped"] = True  # 作れなかったのではない = 元のカードを保留で止めない(E4)
             st["last_error"] = item["skip"]
             common.log(f"  作り直し: ノート {c['nid']} は {item['skip']} なので作りません")
             keep()
@@ -286,12 +326,13 @@ def totals(col) -> dict:
             "scm": col.db.scalar("select scm from col"), "susp": col.db.scalar("select count() from cards where queue = -1")}
 
 
-def write(col, made: list, apkg: str, rules: dict, day: str) -> dict:
-    """取り込み → 新しいカードを元のデッキへ → 元のノートを保留+札。確かめに使う数を返す。"""
+def write(col, made: list, apkg: str, rules: dict, day: str, stops: list = ()) -> dict:
+    """取り込み → 新しいカードを元のデッキへ → 元のノートを保留+札。
+    stops(作り直せなかったノート)は保留+札(tag_stop)だけ。確かめに使う数を返す。"""
     import import_apkg
     rb = rules["rebuild"]
     before_ids = set(col.db.list("select id from cards"))
-    res = import_apkg.do_import(col, apkg)
+    res = import_apkg.do_import(col, apkg) if made else {}
     added = [c for c in col.db.list("select id from cards") if c not in before_ids]
     want_did = {item["guid"]: c["did"] for c, item in made}
     order = {item["guid"]: i for i, (_c, item) in enumerate(made)}
@@ -314,13 +355,24 @@ def write(col, made: list, apkg: str, rules: dict, day: str) -> dict:
         col.update_note(note)
     if old_cids:
         col.sched.suspend_cards(old_cids)
-    return {"added": added, "old_cids": old_cids, "import": res}
+    stop_cids = []
+    for s in stops:
+        live = [x for x in col.db.list("select id from cards where nid = ? and queue <> -1", s["nid"])]
+        stop_cids += live
+        note = col.get_note(s["nid"])
+        note.add_tag(rb["tag_stop"])
+        note.add_tag(f"{rb['tag_stop']}::{day}")
+        col.update_note(note)
+    if stop_cids:
+        col.sched.suspend_cards(stop_cids)
+    return {"added": added, "old_cids": old_cids, "stop_cids": stop_cids, "import": res}
 
 
-def check(col, before: dict, made: list, w: dict, rules: dict) -> list:
+def check(col, before: dict, made: list, w: dict, rules: dict, stops: list = ()) -> list:
     after = totals(col)
     k = len(made)
     p = []
+    n_susp = len(w["old_cids"]) + len(w.get("stop_cids", []))
     if after["notes"] - before["notes"] != k:
         p.append(f"増えたノート {after['notes'] - before['notes']} が {k} と違う")
     if len(w["added"]) != k or after["cards"] - before["cards"] != k:
@@ -329,9 +381,15 @@ def check(col, before: dict, made: list, w: dict, rules: dict) -> list:
         p.append("学習の記録の数が変わった")
     if after["scm"] != before["scm"] or w["import"].get("全同期の印が進んだ"):
         p.append("全同期の印が進んだ")
-    if after["susp"] - before["susp"] != len(w["old_cids"]):
-        p.append(f"保留の数 +{after['susp'] - before['susp']} が {len(w['old_cids'])} と違う")
-    p += wt.mid_problems(col, [item["guid"] for _c, item in made])  # 同じ名前の別の型が増えていない(見直し K)
+    if after["susp"] - before["susp"] != n_susp:
+        p.append(f"保留の数 +{after['susp'] - before['susp']} が {n_susp} と違う")
+    for s in stops:
+        if col.db.scalar("select count() from cards where nid = ? and queue <> -1", s["nid"]):
+            p.append(f"止めたノート {s['nid']} に保留でないカード")
+        if not has_tag(col.db.scalar("select tags from notes where id = ?", s["nid"]), rules["rebuild"]["tag_stop"]):
+            p.append(f"止めたノート {s['nid']} に札が無い")
+    if made:
+        p += wt.mid_problems(col, [item["guid"] for _c, item in made])  # 同じ名前の別の型が増えていない(見直し K)
     for c, item in made:
         nid = col.db.scalar("select id from notes where guid = ?", item["guid"])
         if not nid:
@@ -384,59 +442,49 @@ def main() -> None:
             if gone:
                 common.log(f"  作り直し: 候補から外れた・古い取り置き {gone} 件を帳面から消しました")
                 save_state(state)
-        common.log(f"03 の作り直し: 候補 {n_all} ノート・今日もう {done}・今夜 {len(picks)}"
-                   f"(1 日 {rules['rebuild']['max_per_day']} まで)")
+        label = rows_label(rules)
+        stops = stop_list(col, rules, state)
+        common.log(f"{label} の作り直し: 候補 {n_all} ノート・今日もう {done}・今夜 {len(picks)}"
+                   f"(1 日 {rules['rebuild']['max_per_day']} まで)・作り直せず止める {len(stops)}")
+        if n_all:
+            by_model = {}
+            for c in candidates(col, rules, state):
+                by_model[c["model"]] = by_model.get(c["model"], 0) + 1
+            common.log("  型ごとの候補: " + " / ".join(f"{m} {n}" for m, n in sorted(by_model.items(), key=lambda x: -x[1])))
         for c in picks:
             common.log(f"  候補: ノート {c['nid']}({c['model']}・忘れ {c['lapses']}・{c['deck']})")
-        if not picks:
+        for s in stops:
+            common.log(f"  止める: ノート {s['nid']}({s['model']}・忘れ {s['lapses']}・作り直せなかった)")
+        if not picks and not stops:
             return
         if not args.apply:
             common.log("下見だけです(--apply で AI を呼んで作ります)")
             return
-        try:
-            table = weak_make.check_setup()  # 種類の表・頼みの文が読めなければ回全体を止める(見直し J)
-        except weak_make.SetupError as e:
-            raise common.CoachStop(str(e))
-        if not args.no_audio:
-            voice = cfg.get("voice", "")
-            if not tts_core.tts_api_key_for_voice(voice, cfg):
-                # 音声のキーが無いと、AI で作った後に音声の段で止まる = AI を呼ぶ前に止める(見直し M)
-                raise common.CoachStop("音声の API キーがありません(config.json)。AI を呼ぶ前に止めました")
-        budget = float(rules["rebuild"].get("time_budget_min", 15)) * 60
-        weak_make.reset_stats()
-        try:
-            made = make_items(col, picks, rules, cfg, state, table=table,
-                              save=None if args.col else save_state,
-                              deadline=lambda: started + budget)
-        except weak_make.SetupError as e:
-            if not args.col:
-                save_state(state)
-            raise common.CoachStop(str(e))
-        finally:
-            stats = weak_make.stats_line("作り直し")  # 関所の数を毎晩 1 行(見直しの一覧 10)
-            if stats:
-                common.log(stats)
-        if not args.col:
-            save_state(state)
-        if not made:
+        made = []
+        if picks:
+            made = make_and_log(col, picks, rules, cfg, state, args, started)
+            stops = stop_list(col, rules, state)  # 今夜 max_fails に達した物も止める(E4)
+        if not made and not stops:
             return
-        raw = os.path.join(work, "rebuild_raw.apkg")
-        try:
-            build_apkg_safe(made, rules, raw, state)
-        finally:
-            if not args.col:
-                save_state(state)
-        final = raw
-        if not args.no_audio:
-            import capture
-            final = os.path.join(work, "rebuild.apkg")
-            common.log(f"音声: {capture.add_audio(raw, final, cfg)} 欄")
+        final = None
+        if made:
+            raw = os.path.join(work, "rebuild_raw.apkg")
+            try:
+                build_apkg_safe(made, rules, raw, state)
+            finally:
+                if not args.col:
+                    save_state(state)
+            final = raw
+            if not args.no_audio:
+                import capture
+                final = os.path.join(work, "rebuild.apkg")
+                common.log(f"音声: {capture.add_audio(raw, final, cfg)} 欄")
         before = totals(col)
         if auth:
             col, dst = common.backup(col, "before_weak_rebuild")
         try:
-            w = write(col, made, final, rules, day)
-            problems = check(col, before, made, w, rules)
+            w = write(col, made, final, rules, day, stops=stops)
+            problems = check(col, before, made, w, rules, stops=stops)
             if problems:
                 raise common.CoachStop("確かめで食い違い(送っていない): " + " / ".join(problems))
         except BaseException:
@@ -448,7 +496,8 @@ def main() -> None:
             raise
         if auth:
             try:
-                common.sync_media(col, auth)  # 音声を先に(取り込みと同じ順)
+                if made:
+                    common.sync_media(col, auth)  # 音声を先に(取り込みと同じ順)
                 col, _ = common.sync(col, auth)
             except BaseException as e:
                 col.close(downgrade=False)
@@ -459,16 +508,53 @@ def main() -> None:
             left = weak_open.unsent(col)
             if left:
                 raise common.CoachStop(f"送っていない行が {left} 残った")
+        for c, _item in made:
+            state.get(c["guid"], {}).pop("made", None)  # 送れた = 帳面の中身はもう要らない
+        for s in stops:
+            st = state.setdefault(s["guid"], {})
+            st["stopped"] = day  # 止めた(帳面。次の晩からは数えない)
+            common.log(f"  作り直せなかったので元のカードを保留で止めました: ノート {s['nid']}({s['model']}・"
+                       f"{len(s['cids'])} 枚・札「{rules['rebuild']['tag_stop']}」)")
         if not args.col:
-            for c, _item in made:
-                state.get(c["guid"], {}).pop("made", None)  # 送れた = 帳面の中身はもう要らない
             save_state(state)
-        common.log(f"03 の作り直し: {len(made)} ノート" + ("・AnkiWeb へ送りました" if auth else ""))
+        common.log(f"{label} の作り直し: {len(made)} ノート・止めた {len(stops)} ノート"
+                   + ("・AnkiWeb へ送りました" if auth else ""))
     except common.CoachStop as e:
         common.fail(str(e))
     finally:
         col.close(downgrade=False)
         shutil.rmtree(work, ignore_errors=True)
+
+
+def make_and_log(col, picks: list, rules: dict, cfg: dict, state: dict, args, started: float) -> list:
+    """AI で作る段(種類の表・音声のキーの確かめ → make_items → 関所の数の 1 行)。"""
+    import tts_core
+    try:
+        table = weak_make.check_setup()  # 種類の表・頼みの文が読めなければ回全体を止める(見直し J)
+    except weak_make.SetupError as e:
+        raise common.CoachStop(str(e))
+    if not args.no_audio:
+        voice = cfg.get("voice", "")
+        if not tts_core.tts_api_key_for_voice(voice, cfg):
+            # 音声のキーが無いと、AI で作った後に音声の段で止まる = AI を呼ぶ前に止める(見直し M)
+            raise common.CoachStop("音声の API キーがありません(config.json)。AI を呼ぶ前に止めました")
+    budget = float(rules["rebuild"].get("time_budget_min", 15)) * 60
+    weak_make.reset_stats()
+    try:
+        made = make_items(col, picks, rules, cfg, state, table=table,
+                          save=None if args.col else save_state,
+                          deadline=lambda: started + budget)
+    except weak_make.SetupError as e:
+        if not args.col:
+            save_state(state)
+        raise common.CoachStop(str(e))
+    finally:
+        stats = weak_make.stats_line("作り直し")  # 関所の数を毎晩 1 行(見直しの一覧 10)
+        if stats:
+            common.log(stats)
+    if not args.col:
+        save_state(state)
+    return made
 
 
 if __name__ == "__main__":

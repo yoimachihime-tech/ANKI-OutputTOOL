@@ -181,7 +181,7 @@ def step3(col_path, config_path):
     out = r.stdout + r.stderr
     print("   " + "\n   ".join(line for line in out.splitlines() if "作り直し" in line or "AI_CALLS" in line or "候補" in line))
     calls = int(re.search(r"AI_CALLS (\d+)", out).group(1)) if "AI_CALLS" in out else -1
-    made = int(re.search(r"03 の作り直し: (\d+) ノート", out).group(1)) if re.search(r"03 の作り直し: (\d+) ノート", out) else 0
+    made = int(re.search(r"の作り直し: (\d+) ノート", out).group(1)) if re.search(r"の作り直し: (\d+) ノート", out) else 0
     ok("作り直しの --apply が通る", r.returncode == 0 and made >= 1, out[-500:])
     col = Collection(col_path)
     after = snap(col)

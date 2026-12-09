@@ -5,6 +5,7 @@
 decks.row の行(children が true なら子すべて)のうち、今のプリセットが replace(既定 [copy_from])の物に付ける。
 ほかのプリセットのデッキ(自動再生を切った「音声手動再生」など)は触らずに記録に出す。フィルターデッキは飛ばす。
 数はコードに持たない。表と今の設定の差だけを書く = 毎朝回してよい。
+E2(DESIGN.md の「学習の効率の提案の決め」):表の「04 の新規の順」で、新規が残る最初の帳だけデッキの上限を開ける。
 S7(DESIGN.md の「S7 返事のボタンと量の自動」):表の「つまみ」の値を deck_knobs.py が答えで動かし(帳面)、
 今日の日の種類の値を表の行に足してから書く。デッキの値(デッキごとの上限 newLimit など)は表の decks.deck_set に書いた物だけ。
 
@@ -66,6 +67,99 @@ def _set(conf: dict, path: str, value) -> None:
     cur[keys[-1]] = value
 
 
+def _same(a, b) -> bool:
+    """値が同じか(小数 = 望む正答率などは、Anki が f32 で持つので小さな差は同じとみなす)"""
+    if isinstance(a, float) or isinstance(b, float):
+        try:
+            return abs(float(a) - float(b)) < 1e-6
+        except (TypeError, ValueError):
+            return False
+    return a == b
+
+
+def _deck_want(d: dict, did) -> dict:
+    """デッキに書く値 = 行の deck_set に、デッキごとの値(deck_each = 04 の新規の順)を重ねた物"""
+    want = dict(d.get("deck_set") or {})
+    want.update((d.get("deck_each") or {}).get(str(did), {}))
+    return want
+
+
+def load_order(path: str):
+    """表の「04 の新規の順」(無ければ None)。DESIGN.md の「学習の効率の提案の決め」の E2"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            order = json.load(f).get("04 の新規の順")
+    except (OSError, ValueError, AttributeError) as e:
+        raise common.CoachStop(f"表が読めない: {path}: {e}")
+    if order is None:
+        return None
+    if not isinstance(order, dict) or not order.get("行") or not isinstance(order.get("帳"), list) \
+            or not isinstance(order.get("開く"), dict) or not isinstance(order.get("閉じる"), dict):
+        raise common.CoachStop("表の「04 の新規の順」に 行・帳・開く・閉じる が無い")
+    for b in order["帳"]:
+        if not isinstance(b, dict) or not b.get("名前") or not isinstance(b.get("見分け"), list) or not b["見分け"]:
+            raise common.CoachStop(f"表の「04 の新規の順」の帳に 名前・見分け が無い: {b}")
+    return order
+
+
+def order_rows(col, rows: list, order) -> tuple:
+    """E2:表の帳の順で、新規(queue = 0 = 保留でない)が残っている最初の帳とその子・その上の段だけを「開く」、
+    行のほかのデッキを「閉じる」(デッキの値)にする。帳は「見分け」= 行の下の段ごとの名前の頭で探す
+    (名前の後ろが変わっても当たる)。表の帳の後は、行の直下のデッキを名前の順に。(行, 記録の行)"""
+    if not order:
+        return rows, []
+    rows = json.loads(json.dumps(rows))
+    head = str(order["行"])
+    target = next((r for r in rows if r.get("decks") and str(r["decks"].get("row")) == head), None)
+    if target is None:
+        raise common.CoachStop(f"表の「04 の新規の順」の行 {head} が presets に無い")
+    did, rname = common.row_deck(col, head)
+    by_name = {}
+    for i in col.decks.deck_and_child_ids(did):
+        deck = col.decks.get(i)
+        if not deck.get("dyn"):
+            by_name[deck["name"]] = i
+    depth = rname.count("::")
+
+    def find(heads):
+        cur = [rname]
+        for h in heads:
+            cur = [n for n in by_name for c in cur
+                   if n.startswith(c + "::") and n.count("::") == c.count("::") + 1
+                   and n.split("::")[-1].startswith(h)]
+        return cur
+
+    notes, books = [], []
+    for b in order["帳"]:
+        hits = find(b["見分け"])
+        if len(hits) > 1:
+            raise common.CoachStop(f"04 の新規の順:帳 {b['名前']} の見分け {b['見分け']} に当たるデッキが 2 つ以上: {hits}")
+        if not hits:
+            notes.append(f"04 の新規の順:帳 {b['名前']}(見分け {b['見分け']})のデッキが見つからないので飛ばします")
+            continue
+        books.append((b["名前"], hits[0]))
+    listed = {n for _l, n in books}
+    others = sorted(n for n in by_name if n.count("::") == depth + 1 and n not in listed)
+    chosen = None
+    for label, name in books + [(n.split("::")[-1], n) for n in others]:
+        sub = [i for n, i in by_name.items() if n == name or n.startswith(name + "::")]
+        left = col.db.scalar(f"select count() from cards where queue = 0 and did in ({','.join(map(str, sub))})")
+        if left:
+            chosen = (label, name, left)
+            break
+    if chosen is None:
+        notes.append("04 の新規の順:新規が残っている帳がありません(デッキの値は行の deck_set のまま)")
+        return rows, notes
+    label, name, left = chosen
+    parts = name.split("::")
+    open_names = {"::".join(parts[:k]) for k in range(depth + 1, len(parts) + 1)}
+    open_names |= {n for n in by_name if n.startswith(name + "::")}
+    target["decks"]["deck_each"] = {str(i): dict(order["開く"] if n in open_names else order["閉じる"])
+                                    for n, i in by_name.items()}
+    notes.append(f"04 の新規の順:今日の帳 = {label}({name}・新規の残り {left} 枚)。開くデッキ {len(open_names)} 個")
+    return rows, notes
+
+
 def _confs(col) -> dict:
     out = {}
     for c in col.decks.all_config():
@@ -91,7 +185,7 @@ def plan(col, rows: list) -> tuple:
             changes.append(f"作る: プリセット {name}({src} を写す)")
         for path, want in r.get("set", {}).items():
             have = _get(conf, path)
-            if have != want:
+            if not _same(have, want):
                 changes.append(f"値: {name} の {path} {have} → {want}")
         d = r.get("decks")
         if d:
@@ -102,8 +196,8 @@ def plan(col, rows: list) -> tuple:
                 deck = col.decks.get(i)
                 if deck.get("dyn"):
                     continue
-                for key, want in (d.get("deck_set") or {}).items():
-                    if deck.get(key) != want:
+                for key, want in _deck_want(d, i).items():
+                    if not _same(deck.get(key), want):
                         changes.append(f"デッキの値: {deck['name']} の {key} {deck.get(key)} → {want}")
                 now = by_id.get(deck.get("conf"), f"id {deck.get('conf')}")
                 if now == name:
@@ -124,7 +218,7 @@ def write(col, rows: list) -> None:
             conf = col.decks.get_config(col.decks.add_config_returning_id(name, clone_from=confs[r["copy_from"]]))
         changed = False
         for path, want in r.get("set", {}).items():
-            if _get(conf, path) != want:
+            if not _same(_get(conf, path), want):
                 _set(conf, path, want)
                 changed = True
         if changed:
@@ -140,8 +234,8 @@ def write(col, rows: list) -> None:
             if deck.get("dyn"):
                 continue
             dirty = False
-            for key, want in (d.get("deck_set") or {}).items():
-                if deck.get(key) != want:
+            for key, want in _deck_want(d, i).items():
+                if not _same(deck.get(key), want):
                     deck[key] = want
                     dirty = True
             if deck.get("conf") != conf["id"] and by_id.get(deck.get("conf")) in replace:
@@ -246,6 +340,7 @@ def main(argv=None) -> None:
     save_led = bool(args.apply and (not args.col or args.data_dir))
     try:
         rows = load_table(args.table)
+        order = load_order(args.table)
     except common.CoachStop as e:
         common.fail(str(e))
     if args.col:
@@ -267,6 +362,9 @@ def main(argv=None) -> None:
         rows, led, new_decs, knob_notes, info = knob_rows(col, rows, today, data_dir, studied)
         for line in knob_notes:
             common.log("量の自動: " + line)
+        rows, order_notes = order_rows(col, rows, order)
+        for line in order_notes:
+            common.log(line)
         changes, skips = plan(col, rows)
         for line in skips:
             common.log("新規の上限: " + line)

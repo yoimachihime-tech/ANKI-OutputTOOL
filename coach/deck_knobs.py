@@ -202,7 +202,8 @@ def knob_for_rule(rr: dict, rule: dict, f: dict, day: dt.date, spec: dict = None
     if knob is None:
         return None
     n = proposal_number(rr, day)
-    auto = m["向き"] < 0 and n > int(spec.get("はいを待つ提案の回", 0))
+    # 下げる向きは 3 回目から自動。ただし表の「いつもはいを待つ」の行(10 行目 = 提案→はい)はずっと「はい」を待つ
+    auto = m["向き"] < 0 and not m.get("いつもはいを待つ") and n > int(spec.get("はいを待つ提案の回", 0))
     out = {"日": day.isoformat(), "つまみ": name, "向き": m["向き"], "回": n, "自動": auto,
            "閉じるまでの日": int(spec.get("閉じるまでの日", 14))}
     if m.get("日の種類"):

@@ -266,6 +266,20 @@ def connect_tests(n, text):
              [count_days.row_on("02 昼・声に出す::習熟用", d, mv) for d in ("2026-12-08", "2026-12-09")]
              + [count_days.row_on("02 昼・声に出す", "2026-12-01", mv)], ["03", "02", "02"])
         case("行の付け替え:表が無ければ今の行", count_days.load_moves(os.path.join(tmp, "無い.json")), [])
+        # E7 外の物差し:最初の月より前は無し・月の日から見て最初の学習の予定の日(土日 0 分を飛ばす)
+        rr7 = dict(RR, 外の物差し={"月の日": 19, "最初の月": "2026-12", "問": "試しの問", "点の書き方": "x", "閉じる日数": 14})
+        case("外の物差しの日:11 月は無し・12/19(土)は飛ばして 12/21(月)",
+             [report.yardstick_day(rr7, PLAN, 2026, 11), report.yardstick_day(rr7, PLAN, 2026, 12)],
+             [None, D(2026, 12, 21)])
+        ap = os.path.join(tmp, "answers_ys.json")
+        with open(ap, "w", encoding="utf-8") as f:
+            json.dump([{"id": "yardstick-2026-12", "note": "語い 12/18・聞き取り 8/12"},
+                       {"id": "yardstick-2027-01", "note": ""}, {"id": "q1", "note": "ほか"}], f, ensure_ascii=False)
+        case("外の物差しの線:点のある答えだけ", report.yardstick_line(ap), "外の物差し:12月 語い 12/18・聞き取り 8/12")
+        dec = report.yardstick_decision(rr7, D(2026, 12, 21))
+        case("外の物差しの判断:月ごとの id・一言あり・14 日で閉じる",
+             (dec["id"], dec["allow_note"], dec["closes_after_days"]), ("yardstick-2026-12", True, 14))
+        os.remove(ap)
 
         def fake_week(col, rday, until, rr, plan, state):
             calls["week"] += 1

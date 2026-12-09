@@ -511,6 +511,9 @@ def ensure_week_report(col, today: dt.date, until: dt.date, rr: dict, plan_rules
         with open(jpath, encoding="utf-8") as f:
             return json.load(f)
     text, nums = weekly_report(col, today, until, rr, plan_rules, state_path)
+    ys_line = yardstick_line(os.path.join(data_dir, "answers.json"))
+    if ys_line:
+        text += "\n" + ys_line
     data = report_json(nums, text, proposal_dates(rr, today), dt.datetime.now().astimezone().isoformat(timespec="seconds"))
     if save:
         os.makedirs(data_dir, exist_ok=True)
@@ -552,6 +555,52 @@ def proposal_decision(rr: dict, rule: dict, f: dict, today: dt.date) -> dict:
         dec["detail"] = f"{text}。{knob['見込み']}。{when}書いた後に「戻しますか」を出します。答えが無いまま {knob['閉じるまでの日']} 日で閉じます(変えません)。"
         dec["knob"] = knob
     return dec
+
+
+YARDSTICK_PREFIX = "yardstick-"
+
+
+def yardstick_day(rr: dict, plan_rules: dict, year: int, month: int):
+    """その月の外の物差しの日 = 表の「月の日」から見て最初の学習の予定の日(その月の中。無ければ None)"""
+    ys = rr.get("外の物差し")
+    if not ys or f"{year}-{month:02d}" < ys.get("最初の月", ""):
+        return None
+    d = dt.date(year, month, int(ys["月の日"]))
+    while d.month == month:
+        if board.planned_min(plan_rules, d) > 0:
+            return d
+        d += dt.timedelta(days=1)
+    return None
+
+
+def yardstick_decision(rr: dict, today: dt.date) -> dict:
+    ys = rr["外の物差し"]
+    return {"id": f"{YARDSTICK_PREFIX}{today:%Y-%m}",
+            "asked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "question": f"{today.month} 月の外の物差し:{ys['問']}を解いたら、点を一言に入れてください",
+            "detail": f"一言の書き方:{ys['点の書き方']}。3 回の線で見て、1 回の上下では何も変えません。",
+            "choices": ["解いた(点は一言に)", "今月は休む"], "allow_note": True,
+            "closes_after_days": int(ys.get("閉じる日数", 14))}
+
+
+def yardstick_scores(answers_path: str) -> list:
+    """外の物差しの答えの点 [(月, 一言)](古い順)。答えは answers.json(Web で押した物の写し)"""
+    try:
+        with open(answers_path, encoding="utf-8") as f:
+            answers = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = [(str(a["id"])[len(YARDSTICK_PREFIX):], str(a.get("note", "")).strip()) for a in answers
+           if isinstance(a, dict) and str(a.get("id", "")).startswith(YARDSTICK_PREFIX) and a.get("note")]
+    return sorted(out)
+
+
+def yardstick_line(answers_path: str):
+    """週の報告の 1 行(点がまだ無ければ None)。直近 3 回を並べる"""
+    sc = yardstick_scores(answers_path)
+    if not sc:
+        return None
+    return "外の物差し:" + " → ".join(f"{m[5:].lstrip('0')}月 {note}" for m, note in sc[-3:])
 
 
 def add_decision(path: str, dec: dict) -> bool:
@@ -602,6 +651,15 @@ def board_lines(col, today: dt.date, *, save: bool, data_dir: str = None, decisi
             import traceback
             common.log("週の報告が作れませんでした:\n" + traceback.format_exc())
             out.append(REPORT_FAIL_LINE)
+    try:
+        if yardstick_day(rr, plan_rules, today.year, today.month) == today:
+            ys = rr["外の物差し"]
+            out.append(f"外の物差し:{ys['問']}。点は予定と判断の画面の判断に一言で")
+            if save and add_decision(decisions_path, yardstick_decision(rr, today)):
+                common.log(f"外の物差しの判断を足しました: {YARDSTICK_PREFIX}{today:%Y-%m}")
+    except Exception:  # noqa: BLE001
+        import traceback
+        common.log("外の物差しの 1 行が作れませんでした:\n" + traceback.format_exc())
     if col is not None and any(is_display_only(r) for r in rr["決まり"]):  # col が無い = 偽物で回す試験
         try:
             days = days_from_col(col, today - dt.timedelta(days=1), PROPOSAL_SPAN, plan_rules)

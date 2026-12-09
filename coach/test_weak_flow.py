@@ -571,6 +571,16 @@ def t_small_col():
         set_card(col, col.db.scalar("select id from notes where guid = 'nomodel'"), 0, stab=2, lapses=9)
         set_card(col, wnids[0], 0, stab=2, lapses=3)
         set_card(col, wnids[2], 1, stab=2, lapses=2)
+        # E4:表の行は 03・04。04 帳の g5 も候補(忘れ 7 で先頭・行き先は 04 帳)。03 の動きは行を 03 だけにして前と同じに見る
+        # 本物の表は、04 の分け方と行き先のユーザーの答えまで 03 だけ(2026-12-09)= 試験の中で 03・04 にして見る
+        ok("E4 表の範囲の行は並びで、03 を含む", "03" in rules["rebuild"]["rows"], str(rules["rebuild"].get("rows")))
+        rules_t = copy.deepcopy(rules)
+        rules_t["rebuild"]["rows"] = ["03", "04"]
+        c34 = wr.candidates(col, rules_t, {})
+        ok("E4 04 帳の g5 も候補(先頭・行き先は 04 帳)", [c["nid"] for c in c34] == [gnids[5], gnids[4], gnids[0], wnids[2]]
+           and c34[0]["did"] == col.decks.id_for_name("04 帳"), str([(c["nid"], c["did"]) for c in c34]))
+        rules = copy.deepcopy(rules_t)
+        rules["rebuild"]["rows"] = ["03"]
         cands = wr.candidates(col, rules, {})
         want = [gnids[4], gnids[0], wnids[2]]
         ok("作り直しの候補(忘れの多い順): g4・g0・w2", [c["nid"] for c in cands] == want, str([(c["nid"], c["lapses"]) for c in cands]))
@@ -864,7 +874,7 @@ def t_rebuild_fixes():
             f_out = col.decks.new_filtered("フィルター 外")
             to_filtered(col, cids[1], f_in)
             to_filtered(col, cids[2], f_out)
-            ok("D 03 の下のデッキからフィルターデッキを除く", f_in not in wr.row03_dids(col))
+            ok("D 03 の下のデッキからフィルターデッキを除く", f_in not in wr.row_dids(col, ["03"]))
             cands = wr.candidates(col, rules, {})
             ok("D 候補はフィルターデッキの中のカードも拾い、家のデッキを行き先にする",
                sorted(x["nid"] for x in cands) == nids and all(x["did"] == home for x in cands), str(cands))
@@ -1683,10 +1693,84 @@ def t_r8():
     guard("R8 写し", a)
 
 
+def t_e4():
+    print("--- E4 04 の帳も作り直す・作り直せなかった物は元を保留で止める")
+    from anki.collection import Collection
+
+    def build(col):
+        import_notes(col, "03 すきま・自分の弱点::文法・用法", gm_notes("e3", 2))
+        import_notes(col, "04 帳::子", gm_notes("e4", 2))
+        nids = sorted(col.db.list("select id from notes"))
+        for i, nid in enumerate(nids):
+            set_card(col, nid, 0, stab=2, lapses=3 + i)
+        return nids
+
+    def a():
+        if os.path.exists(wr.STATE_PATH):
+            os.remove(wr.STATE_PATH)
+        nids = make_real_col(build)  # 03: n0(忘れ 3)・n1(4) / 04: n2(5)・n3(6)
+        col = Collection(common.COL_PATH)
+        try:
+            g = {nid: col.get_note(nid).guid for nid in nids}
+            d04 = col.decks.id_for_name("04 帳::子")
+        finally:
+            col.close()
+        # n0 = もう 3 回落ちた(止める)/ n1 = 小さい直しで作らなかった(止めない)/ n2 = 2 回落ちていて今夜も落ちる(止める)
+        wr.save_state({g[nids[0]]: {"fails": 3}, g[nids[1]]: {"fails": 3, "skipped": True}, g[nids[2]]: {"fails": 2}})
+        logs = []
+        code = run_main(wr, ["weak_rebuild.py"], FakeSync("send"), logs)
+        ok("E4 下見:候補は 04 の 2 つ・止める予定 1・型ごとの数", code in (0, None)
+           and any("候補 2 ノート" in m and "止める 1" in m for m in logs)
+           and any("型ごとの候補: Grammar Multi (文法・複数出題形式) 2" in m for m in logs), " / ".join(logs[:4]))
+        s = Script(lambda sc: good_answer(sc), "こわれた返事")  # n3 = 作れる / n2 = 読めない返事で 3 回目の失敗
+        saved = wm._default_call
+        wm._default_call = s
+        logs = []
+        try:
+            code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"), logs)
+        finally:
+            wm._default_call = saved
+        col = Collection(common.COL_PATH)
+        try:
+            susp = {nid: col.db.scalar("select count() from cards where nid = ? and queue <> -1", nid) for nid in nids}
+            tags = {nid: col.db.scalar("select tags from notes where id = ?", nid) for nid in nids}
+            new_nid = col.db.scalar("select id from notes where guid = ?", wr.new_guid(g[nids[3]]))
+            new_did = col.db.scalar("select did from cards where nid = ?", new_nid) if new_nid else None
+        finally:
+            col.close()
+        st = wr.load_state()
+        ok("E4 04 の n3 は作り直し(新しいノートは 04 の同じデッキ・元は保留)", code in (0, None)
+           and new_did == d04 and susp[nids[3]] == 0, f"code {code} did {new_did} {susp}")
+        ok("E4 3 回作れなかった n0 と今夜 3 回目の n2 は保留+札「母艦::作り直せず」", susp[nids[0]] == 0 and susp[nids[2]] == 0
+           and "母艦::作り直せず" in tags[nids[0]] and "母艦::作り直せず" in tags[nids[2]], f"{susp} {tags}")
+        ok("E4 小さい直しの n1 は止めない", susp[nids[1]] == 1 and "作り直せず" not in tags[nids[1]], str(tags[nids[1]]))
+        ok("E4 止めたことは帳面(stopped)と coach.log に", st[g[nids[0]]].get("stopped") and st[g[nids[2]]].get("stopped")
+           and not st[g[nids[1]]].get("stopped")
+           and sum("保留で止めました" in m for m in logs) == 2 and any("止めた 2 ノート" in m for m in logs),
+           " / ".join(m for m in logs if "止め" in m))
+        logs = []
+        code = run_main(wr, ["weak_rebuild.py", "--apply", "--no-audio"], FakeSync("send"), logs)
+        ok("E4 2 晩目は止める物も作る物も無い", code in (0, None) and any("候補 0 ノート" in m and "止める 0" in m for m in logs),
+           " / ".join(logs[:3]))
+    # 本物の表は 04 を外してある(ユーザーの答えまで)= この試験の中だけ 03・04 にして見る
+    import weak_open
+    saved_load = weak_open.load_rules
+
+    def load_34(path=None):
+        r = saved_load(path)
+        r["rebuild"]["rows"] = ["03", "04"]
+        return r
+    weak_open.load_rules = load_34
+    try:
+        guard("E4", a)
+    finally:
+        weak_open.load_rules = saved_load
+
+
 def main():
     for t in (t_table, t_tts_fields, t_make_item, t_capture, t_open_rules, t_small_col, t_scripts_guard,
               t_s1, t_s2, t_u1, t_open_filtered, t_rebuild_fixes, t_k3, t_j, t_k, t_l, t_b_g, t_e, t_scripts_sync,
-              t_r1, t_r2, t_r3, t_r6, t_r8):
+              t_r1, t_r2, t_r3, t_r6, t_r8, t_e4):
         t()
     print("全部 OK" if not BAD else f"NG {BAD}")
     shutil.rmtree(TMP, ignore_errors=True)

@@ -12,7 +12,11 @@
   "_today_pattern": "今日の型の候補は、形が form の開いている面のカードで、復習の答え(revlog type=1)が streak_good 回続けて「良い」以上(2026-12-08 夜 G。面の番号では決めない)。",
   "today_pattern": {"form": "say", "streak_good": 2, "tag": "母艦::今日の型の候補"},
   "_rebuild_sources": "sources の original・corrected は元の文・直した文の欄(作り直しで K4 元の文と同じ・K6 が効く)。original_after があれば、欄の中のその区切りの後ろだけを読む(DailyConversation の Question は「指示 … <br><br>元の英文」= 2026-12-08 夜 L、本物の写しで確かめた)。",
+  "_rebuild_rows": "作り直す範囲の行(その行とその下のデッキ)。2026-12-09 E4 で 04 を足せる形にした(04 は 1 晩の分け方と行き先のユーザーの答えまで外してある)。行を足すのはここだけ(コードは直さない)。",
+  "_rebuild_tag_stop": "max_fails 回作れなかったノートは、元のカードを保留で止めてこの札を付ける(E4。小さい直しで作らなかった物は止めない)。",
   "rebuild": {
+    "rows": ["03"],
+    "tag_stop": "母艦::作り直せず",
     "min_lapses": 3,
     "weak_opened_min_lapses": 2,
     "max_per_day": 8,
@@ -30,7 +34,15 @@
       "Basic++": {"kind": "文法の取り違え", "fields": ["Front", "Back"]},
       "Vocab (単語 v1)": {"kind": "表現", "fields": ["Word", "Meaning", "Example", "Note"]},
       "ATSU方式 (音読用・TTS対応)": {"kind": "表現", "fields": ["I1PatternEN", "I1PatternJP", "I1Ex1EN", "I1Tip"]},
-      "母艦 弱点 v1": {"kind": "同じ", "fields": ["Key", "Why", "Detail", "F1Back", "F1Say"]}
+      "母艦 弱点 v1": {"kind": "同じ", "fields": ["Key", "Why", "Detail", "F1Back", "F1Say"]},
+      "_04": "ここから 04 の帳の型(E4。2026-12-09 に本物の写しで、忘れ 3 以上・保留でないカードの多い順に数えて決めた。型の名前は Anki の名前そのまま = 空白の数も)。",
+      "英→日 ターゲット1900": {"kind": "表現", "fields": ["Front", "Back", "例文", "和訳", "Tips"]},
+      "ANKI 基本+2   (deru1000)": {"kind": "文法の取り違え", "fields": ["タイトル", "表面", "裏面", "日本語解説"]},
+      "日→英 穴埋め形式 金フレ": {"kind": "表現", "fields": ["Front", "Back", "例文", "和訳", "Tips"]},
+      "PhrasalVerbs": {"kind": "表現", "fields": ["Phrase", "Meaning", "Example 1 En", "Example 1 Jp", "Example 2 En"]},
+      "でる順パス単": {"kind": "表現", "fields": ["単語", "意味", "例文", "例文意味"]},
+      "日→英 ターゲット1900": {"kind": "表現", "fields": ["Front", "Back", "例文", "和訳", "Tips"]},
+      "ANKI 基本+2フィールド ": {"kind": "文法の取り違え", "fields": ["タイトル", "表面", "裏面", "日本語解説"]}
     }
   }
 }

@@ -87,6 +87,14 @@ def presets(path):
         col.close(downgrade=False)
 
 
+def retention(path, name="母艦 04 帳"):
+    col = Collection(path)
+    try:
+        return next(c["desiredRetention"] for c in col.decks.all_config() if c["name"] == name)
+    finally:
+        col.close(downgrade=False)
+
+
 def snap(path):
     col = Collection(path)
     try:
@@ -170,7 +178,8 @@ def main():
     print("   今日の新規(前):", tree0)
     print("   今日の新規(後):", tree1)
     # 前の形は本物しだい(12/9 の朝の回で本物はもう外れた)= 後が全部外れていることだけを見る
-    ok("1. 04 のデッキごとの上限を外した(前は 0 が {} 個)".format(lim0.count(0)), bool(lim1) and set(lim1) == {None})
+    # E2 04 の新規の順:新規の残る最初の帳だけ開け(None)、ほかは 0(前の形は本物しだい)
+    ok("1. 04 のデッキごとの上限は 04 の新規の順で開く・閉じる(None と 0)", bool(lim1) and set(lim1) == {None, 0}, str(set(lim1)))
     ok("1. 04 の今日の新規が 0 より多い", tree1.get("04", 0) > 0, str(tree1.get("04")))
     ok("1. カード・ノート・記録・デッキの数・scm・col.usn は同じ", tot1 == tot0, f"{tot0} → {tot1}")
     last = found["休みの前の日"]
@@ -315,6 +324,23 @@ def main():
             json.dump(t, f, ensure_ascii=False)
         rc, out = run(p, folder("bad_" + str(len(label))), D(2026, 12, 24), "--table", tp)
         ok(f"8. {label}:終了コード 2・何も書かない", rc == 2 and snap(p)[1] == before, out[-200:])
+
+    # 13. E3 04 の望む正答率:初めの値 0.85・10 行目の提案は下げる向きでも ずっと はい 待ち・はい で 0.85 → 0.80
+    ok("13. 母艦 04 帳の望む正答率 = 0.85(初めの値)", abs(retention(p) - 0.85) < 1e-6, str(retention(p)))
+    d10 = proposal("10", D(2027, 1, 20))
+    ok("13. 10 行目(3 回目)はつまみ 04 の望む正答率・自動でない・はい / いいえ",
+       d10.get("knob", {}).get("つまみ") == "04 の望む正答率" and d10["knob"]["自動"] is False
+       and d10["choices"] == ["はい", "いいえ"], str(d10.get("knob")))
+    ok("13. 見込みに 0.85 → 0.8", "0.85 → 0.8" in d10["detail"], d10["detail"])
+    d = folder("ret_silent", [d10])
+    run(p, d, D(2027, 1, 21))
+    ok("13. 答えが無いと動かない", "04 の望む正答率" not in led(d)["値"] and abs(retention(p) - 0.85) < 1e-6)
+    d = folder("ret_yes", [d10], [answer(d10["id"], "はい")])
+    rc, out = run(p, d, D(2027, 1, 21))
+    ok("13. はい:次の朝に 0.85 → 0.8 を書く", rc == 0 and led(d)["値"].get("04 の望む正答率") == 0.8
+       and abs(retention(p) - 0.8) < 1e-6, out[-300:] if rc else str(retention(p)))
+    rc, out = run(p, folder("ret_back"), D(2027, 1, 22))
+    ok("13. 帳面の無い朝は初めの値 0.85 に書き戻す(持ち主は表)", rc == 0 and abs(retention(p) - 0.85) < 1e-6)
 
     ok("9. 最後まで数・scm・col.usn は同じ", snap(p)[0] == tot0)
     shutil.rmtree(TMP, ignore_errors=True)
