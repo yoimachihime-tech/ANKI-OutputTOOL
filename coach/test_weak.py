@@ -11,7 +11,7 @@ import weak_type as wt  # noqa: E402
 
 D = lambda s, ch, a, ja="日本語の文。": {"form": "discriminate", "ja": ja, "sentence": s, "choices": ch, "answer": a}  # noqa: E731
 B = lambda s, a, ja="日本語の文。": {"form": "blank", "ja": ja, "sentence": s, "answer": a}  # noqa: E731
-S = lambda a, ja="明日あなたに折り返し連絡します。", pattern="get back to + 人": {  # noqa: E731
+S = lambda a, ja="彼女は昨日私に折り返し連絡をくれた。", pattern="get back to + 人": {  # noqa: E731
     "form": "say", "pattern": pattern, "ja": ja, "answer": a, "checks": ["c"]}
 # (名前, 面, 落ちる関所の頭の集合)。空の集合 = 通るべき
 FACE_CASES = [
@@ -30,14 +30,27 @@ FACE_CASES = [
     ("穴・Most(文の頭)", B("___ students come by bus.", "Most"), set()),
     ("穴・1 文字の答えはヒントで見せない", B("I saw ___ film.", "a"), set()),
     # 場面で言う = 型 + 日本語の 1 文 → 英文 1 つ(2026-12-09 のユーザーの頼み)
-    ("言う・正しい", S("I'll get back to you tomorrow."), set()),
-    ("言う・日本語に答えの語が見える", S("I'll get back to you tomorrow.", ja="明日 back します。"), {"K1"}),
-    ("言う・型の語を使っていない", S("I'll call you tomorrow."), {"K3"}),
-    ("言う・答えが 2 文", S("I'll get back to you. Please wait here."), {"K3"}),
-    ("言う・答えが長い", S("I " + "really " * 20 + "will get back to you."), {"K2"}),
+    ("言う・正しい", S("She got back to me yesterday."), set()),
+    ("言う・日本語に答えの語が見える", S("She got back to me yesterday.", ja="彼女は昨日 back してくれた。"), {"K1"}),
+    ("言う・型の語を使っていない", S("She called me yesterday."), {"K3"}),
+    ("言う・答えが 2 文", S("She got back to me. I was glad."), {"K3"}),
+    ("言う・答えが長い", S("She " + "really " * 20 + "got back to me."), {"K2"}),
     ("言う・不規則な形でも型の語がある(went before)",
      S("The plan went before the board last week.", ja="その計画は先週、役員会にかけられた。", pattern="go before + 権威ある相手"), set()),
     ("言う・型に 4 文字以上の語が無ければ型は見ない", S("It is up to you.", ja="それはあなた次第です。", pattern="be up to + 人"), set()),
+    # 頭文字の骨組み(2026-12-09 夕方。K3 で割れた語だけ頭文字)。骨組みの頭文字 g・b・t を答えの語と取り違えない(K1 の外)
+    ("言う・骨組みつき(頭文字を答えの語と取り違えない)",
+     dict(S("She got back to me in a minute at the latest.", ja="彼女は遅くとも 1 分以内に私に折り返し連絡をくれた。"),
+          skeleton_cues=[1, 2, 3, 7]), set()),
+    # 骨組みは K2 の字数に数えない(型 + 日本語 = 156 字で通り、骨組みを足すと 160 字を越える面)
+    ("言う・骨組みは K2 の字数に数えない", dict(S("She got back to me about the new office plan yesterday.", ja="あ" * 140),
+                                    skeleton_cues=[1]), set()),
+    ("言う・骨組みの無い同じ面も通る", S("She got back to me about the new office plan yesterday.", ja="あ" * 140), set()),
+    # 骨組みの語の番号が崩れている(範囲の外・空・1 文字の語だけ)= 頭文字を正しく出せない
+    ("言う・骨組みの語の番号が範囲の外", dict(S("She got back to me yesterday."), skeleton_cues=[1, 9]), {"K1"}),
+    ("言う・骨組みの語の番号が空", dict(S("She got back to me yesterday."), skeleton_cues=[]), {"K1"}),
+    ("言う・骨組みの語が 1 文字の語だけ(頭文字を出せない)", dict(S("I got a car yesterday.", pattern="get + 物"), skeleton_cues=[0, 2]),
+     {"K1"}),
 ]
 ITEM_CASES = [
     ("K4 面どうしで同じ文", {"faces": [B("Let me check and ___ you.", "get back to"),
@@ -69,7 +82,7 @@ ITEM_CASES = [
         D("I have lived here ___ five years.", ["since", "for"], "for"), B("She has been busy ___ Monday.", "since")]}, set()),
     ("K4 場面で言う(答えの語が無い)は数えない", {"faces": [
         B("Let me check and ___ you.", "get back to"),
-        S("I'll call you back tomorrow.")]}, set()),
+        S("She called me back yesterday.")]}, set()),
     ("K6 文法の直しは通る", {"original": "I have lived here since three years.", "corrected": "I have lived here for three years.",
                           "faces": [D("We have known her ___ ten years.", ["since", "for"], "for")]}, set()),
 ]
@@ -145,7 +158,46 @@ def main():
     k5 = all("Say" not in t["qfmt"] for t in wt.TEMPLATES)
     gate = all(f"{{{{#Open{n}}}}}" in wt.TEMPLATES[n - 1]["qfmt"] for n in range(2, wt.N_FACES + 1))
     hint = wt.hint_for("get back to") == "g__ b___ t_" and wt.hint_for("a lot") == "_ l__"
-    for name, ok in (("K5 表に読み上げの欄が無い", k5), ("面 2〜4 は開ける印つき", gate), ("ヒントの下線の数", hint)):
+    # 頭文字の骨組み(2026-12-09 夕方のユーザーの決め):割れた語(cues)だけ頭文字 + 残りを下線、ほかの語は全部下線。
+    # 句読点・' は残す。1 文字の語は cues でも下線だけ。(答え, cues, 骨組み) は作る前に手で付けた
+    skel_cases = [("The train is delayed, so we may as well walk home.", [0, 1, 2, 6],
+                   "T__ t____ i_ _______, __ __ m__ __ ____ ____ ____."),
+                  ("I don't have a car.", [0, 1, 3], "_ d__'_ ____ _ ___."),
+                  ("I'll get back to you.", [0, 3], "I'__ ___ ____ t_ ___."),
+                  ("A well-known shop opened at 10 today.", [1, 6], "_ w___-_____ ____ ______ __ 1_ _____."),
+                  ("She got back to me yesterday.", [], "___ ___ ____ __ __ _________.")]
+    skel = [(a, wt.skeleton(a, c), w) for a, c, w in skel_cases if wt.skeleton(a, c) != w]
+    # 骨組みに出る英数字は cues の語の頭文字だけ(綴りが 2 字以上出ない・ほかの語の頭文字も出ない)。語の数は答えと同じ
+    only_heads = all(g.skeleton_ok(a, c) and len(wt.skeleton(a, c).split()) == len(a.split()) for a, c, _w in skel_cases if c)
+    # 割れた語を決める(正解の語の並びで、AI の答えと置き換え・足しになった語。頭文字を出せない 1 文字の語は入れない)
+    cue_cases = [("The train is delayed, so we may as well walk home.", "Trains are delayed, so we might as well walk home.",
+                  [0, 1, 2, 6]),
+                 ("She got back to me yesterday.", "She contacted me again yesterday.", [1, 2, 3]),
+                 ("She got back to me yesterday.", "She got back to me late yesterday.", []),  # AI が語を足しただけ
+                 ("I have a car.", "I have the car.", []),  # 違うのが 1 文字の語だけ
+                 ("We may as well walk home.", "we might as well walk home", [1]),  # 大小・句読点は見ない
+                 ("She got back to me yesterday.", "", [0, 1, 2, 3, 4, 5])]
+    cues_bad = [(a, o, g.skeleton_cues(a, o), w) for a, o, w in cue_cases if g.skeleton_cues(a, o) != w]
+    # 頭文字が半分を越えたら多すぎる(LIMITS の 1 行。6 語で 3 語はちょうど半分 = よい・4 語は越える)
+    too_many = (not g.skeleton_too_many("She got back to me yesterday.", [1, 2, 3])
+                and g.skeleton_too_many("She got back to me yesterday.", [0, 1, 2, 3])
+                and g.LIMITS["skeleton_max_cue_ratio"] == 0.5)
+    # 当たり:骨組みの作りが崩れて 2 文字目・cues の外の頭文字が出たら関所が落とす(作りを差し替えて確かめる)
+    real_skel = wt.skeleton
+    leak = only_heads
+    for broken in (lambda a, c=(): " ".join(w[:2] + "_" * (len(w) - 2) for w in a.split()),  # 2 文字目が出る
+                   lambda a, c=(): real_skel(a, range(99))):  # cues の外の語の頭文字も出る(前の全部の語の形)
+        wt.skeleton = broken
+        try:
+            leak_face = dict(S("She got back to me yesterday."), skeleton_cues=[1])
+            leak = leak and not g.skeleton_ok("She got back to me yesterday.", [1]) and "K1" in heads(g.check_face(leak_face))
+        finally:
+            wt.skeleton = real_skel
+    for name, ok in (("K5 表に読み上げの欄が無い", k5), ("面 2〜4 は開ける印つき", gate), ("ヒントの下線の数", hint),
+                     (f"骨組みの形(割れた語だけ頭文字 + 下線・句読点を残す){skel or ''}", not skel),
+                     ("骨組みに割れた語の頭文字のほかの綴りが出ない", only_heads and leak),
+                     (f"割れた語の決め方(AI の答えと比べる){cues_bad or ''}", not cues_bad),
+                     ("頭文字が半分を越えたら多すぎる", too_many)):
         bad += not ok
         print(("OK " if ok else "NG ") + name)
     want_pos = sum(1 for _, _, w in FACE_CASES + ITEM_CASES if w)

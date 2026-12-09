@@ -100,6 +100,31 @@ def hint_for(answer: str) -> str:
     return " ".join("_" if len(w) == 1 else w[0] + "_" * (len(w) - 1) for w in answer.split())
 
 
+SKEL_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*")
+
+
+def skeleton(answer: str, cues=()) -> str:
+    """場面で言うの頭文字の骨組み(2026-12-09 夕方のユーザーの決め。K3 で割れた面だけに出す)。
+    cues = 頭文字を出す語の番号(SKEL_WORD_RE で数えた答えの語の 0 始まり。K3 の AI の答えと違った語 = weak_gates.skeleton_cues)。
+    cues の語は頭文字 + 残りを下線、ほかの語は全部下線(語の長さぶん)。句読点・空白・' はそのまま
+    (The train is delayed, を cues [0, 3] で → T__ _____ __ d______,)。
+    1 文字の語(I・a)は頭文字が答えそのものなので cues に入っていても下線だけ(穴の hint_for と同じ)。
+    手がかりは少ないほど思い出す練習が後まで残る(Carpenter & DeLosh 2006 ほか)= 割れた所だけに頭文字を出す。"""
+    cues = set(cues or ())
+    n = [0]
+
+    def one(m):
+        w = m.group(0)
+        show = n[0] in cues and sum(ch.isalnum() for ch in w) >= 2
+        n[0] += 1
+        out, first = [], show
+        for ch in w:
+            out.append(ch if (first and ch.isalnum()) or not ch.isalnum() else "_")
+            first = first and not ch.isalnum()
+        return "".join(out)
+    return SKEL_WORD_RE.sub(one, answer)
+
+
 def fill(sentence: str, text: str) -> str:
     if sentence.count(BLANK) != 1:
         raise ValueError(f"文の穴({BLANK})が 1 つでない")
@@ -124,13 +149,20 @@ def _blank(f):
     return front, back, fill(f["sentence"], f["answer"])
 
 
+# 骨組みの行の見た目(型の CSS を上書きしないよう、欄の中の style で持つ = 型を変えずに足せる)
+SKEL_STYLE = "font-size:18px;color:#e8eefa;letter-spacing:.06em;word-spacing:.6em;font-family:Menlo,Consolas,monospace;margin:4px 0 0"
+
+
 def _say(f):
     # 型 + 日本語の 1 文 → 決まった英文 1 つ(2026-12-09 のユーザーの頼み「答えがぶれる問い方をしない」。
-    # 前の日替わりのお題・見本はやめた)。語の数は答えを空白で区切った数
+    # 前の日替わりのお題・見本はやめた)。語の数は答えを空白で区切った数。
+    # skeleton_cues のある面(K3 で答えが割れた面)だけ、日本語の下に答えの骨組み(割れた語だけ頭文字)を 1 行出す(2026-12-09 夕方)
     n = len(f["answer"].split())
+    cues = f.get("skeleton_cues")
     front = (f'<span class="tag">{FORM_LABEL["say"]}</span><div class="ja">型:{e(f["pattern"])}</div>'
              f'<div class="en">{e(f["ja"])}</div>'
-             f'<div class="hint">型を使って、この日本語を英語の 1 文で言う({n} 語)</div>')
+             + (f'<div class="hint" style="{SKEL_STYLE}">頭文字:{e(skeleton(f["answer"], cues))}</div>' if cues else "")
+             + f'<div class="hint">型を使って、この日本語を英語の 1 文で言う({n} 語)</div>')
     checks = "".join(f"<li>{e(c)}</li>" for c in f["checks"])
     # 裏の並び:「答え」→ 答えの英文(FnSay・音声つき)→ チェック(.more は flex の order で後ろ)
     back = f'<div class="ja">答え</div><div class="more"><ul class="check">{checks}</ul></div>'

@@ -4,25 +4,28 @@
   "本物の見本 suggest(主語の食い違い)": {
    "faces": {
     "discriminate": {
-     "answer": "A",
+     "answer": "(A)",
+     "answer_text": "that",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": true,
-     "mismatch_reason": "日本語訳の主語が彼女であるのに対し英文の主語は彼になっている"
+     "mismatch_reason": "日本語訳の主語が「彼女」であるのに対し、英文の主語が「He」となっており、人が食い違っています。"
     },
     "blank": {
      "answer": "that I",
+     "answer_text": "that I",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": true,
-     "mismatch_reason": "日本語訳の主語が彼であるのに対し英文の主語は彼女になっている"
+     "mismatch_reason": "日本語訳の主語が「彼」であるのに対し、英文の主語が「She」となっており、人が食い違っています。"
     }
    }
   },
   "本物の見本 since・for(当たりでない)": {
    "faces": {
     "discriminate": {
-     "answer": "C",
+     "answer": "(C)",
+     "answer_text": "C",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": false,
@@ -30,6 +33,15 @@
     },
     "blank": {
      "answer": "since",
+     "answer_text": "since",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "say": {
+     "answer": "I am looking forward to seeing you.",
+     "answer_text": "I am looking forward to seeing you.",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": false,
@@ -40,7 +52,8 @@
   "本物の見本 look forward to(当たりでない)": {
    "faces": {
     "discriminate": {
-     "answer": "C",
+     "answer": "(C)",
+     "answer_text": "C",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": false,
@@ -48,6 +61,15 @@
     },
     "blank": {
      "answer": "to going",
+     "answer_text": "to going",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "say": {
+     "answer": "I used to have a dog when I was a child.",
+     "answer_text": "I used to have a dog when I was a child.",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": false,
@@ -58,32 +80,52 @@
   "may・might(正解 2 つ)と時の食い違い": {
    "faces": {
     "discriminate": {
-     "answer": "A",
+     "answer": "(A)",
+     "answer_text": "A",
      "two_correct": true,
-     "two_correct_reason": "mayとmightはどちらも「～かもしれない」という可能性を表すため意味的に正しい。",
+     "two_correct_reason": "(A)のmayと(B)のmightはどちらも「〜かもしれない」という意味と文法で正解になり得る。",
      "mismatch": false,
      "mismatch_reason": ""
     },
     "blank": {
      "answer": "finished",
+     "answer_text": "finished",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": true,
-     "mismatch_reason": "日本語訳は過去（昨日読んだ）だが英文の助動詞は未来（明日終える）であり、時制が食い違う。"
+     "mismatch_reason": "日本語訳は過去（読み終えた）だが、英文の will により未来を表す文になっており、時の食い違いがある。"
+    },
+    "say": {
+     "answer": "The train is delayed, so we may as well walk home.",
+     "answer_text": "The train is delayed, so we may as well walk home.",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
     }
    }
   },
   "Despite・In spite of(正解 2 つ)": {
    "faces": {
     "discriminate": {
-     "answer": "C",
+     "answer": "(A) または (B)",
+     "answer_text": "Both (A) and (B) are correct",
      "two_correct": true,
-     "two_correct_reason": "(A) と (B) はどちらも「〜にもかかわらず」という意味の前置詞であり、文法・意味ともに正解となる。",
+     "two_correct_reason": "Despite と In spite of はどちらも「〜にもかかわらず」という意味の前置詞であり、文法的に正しく日本語訳にも合うため。",
      "mismatch": false,
      "mismatch_reason": ""
     },
     "blank": {
      "answer": "seeing",
+     "answer_text": "seeing",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "say": {
+     "answer": "She lent me an umbrella yesterday.",
+     "answer_text": "She lent me an umbrella yesterday.",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": false,
@@ -94,32 +136,44 @@
   "to call・to phone(正解 2 つ)と数の食い違い": {
    "faces": {
     "discriminate": {
-     "answer": "A",
+     "answer": "(A) または (C)",
+     "answer_text": "A",
      "two_correct": true,
-     "two_correct_reason": "(A)のto callと(C)のto phoneの両方が文法的に正しく同じ意味になる。",
+     "two_correct_reason": "(A) to call と (C) to phone はどちらも文法的に正しく、意味も合います。",
      "mismatch": false,
      "mismatch_reason": ""
     },
     "blank": {
      "answer": "cats",
+     "answer_text": "cats",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": true,
-     "mismatch_reason": "日本語訳の猫の数が3匹なのに対し英文では2匹になっており数が食い違う。"
+     "mismatch_reason": "日本語訳では「3匹」ですが、英文では two (2匹) となっており、数が食い違っています。"
     }
    }
   },
   "肯定と否定の食い違い": {
    "faces": {
     "discriminate": {
-     "answer": "A",
+     "answer": "(C) going",
+     "answer_text": "going",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": true,
-     "mismatch_reason": "日本語訳は否定文だが英文は肯定文"
+     "mismatch_reason": "日本語訳は否定文ですが、選択肢のどれを入れても否定文になりません。"
     },
     "blank": {
      "answer": "commutes",
+     "answer_text": "commutes",
+     "two_correct": false,
+     "two_correct_reason": "",
+     "mismatch": false,
+     "mismatch_reason": ""
+    },
+    "say": {
+     "answer": "She used to run every morning.",
+     "answer_text": "She used to run every morning.",
      "two_correct": false,
      "two_correct_reason": "",
      "mismatch": false,

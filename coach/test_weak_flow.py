@@ -50,8 +50,8 @@ GOOD = {
                      "choices": ["objected", "opposed to", "opposed"], "answer": "opposed"},
     "blank": {"ja": "会場が満員だったので何百人も断られた。", "sentence": "Hundreds of people were ___ because the hall was full.",
               "answer": "turned away"},
-    "say": {"pattern": "get back to + 人", "ja": "明日あなたに折り返し連絡します。", "answer": "I'll get back to you tomorrow.",
-            "checks": ["人を入れた", "時を入れた"]},
+    "say": {"pattern": "get back to + 人", "ja": "彼女は昨日私に折り返し連絡をくれた。", "answer": "She got back to me yesterday.",
+            "checks": ["人を入れた", "過去の形にした"]},
     "meaning": {"word": "get back to", "example": "Let me get back to you later.", "answer": "後で連絡する"},
 }
 
@@ -928,7 +928,7 @@ def t_k3():
            forms_of(s.k3_schemas[0]) == ["discriminate", "blank", "say"])
         p = s.k3_prompts[0]
         ok("K3 の頼みに穴の答え・見本・作る頼みを入れない(表に見える物だけ)",
-           "turned away" not in p and "I'll get back to you tomorrow." not in p and "MATERIAL-X" not in p
+           "turned away" not in p and "She got back to me yesterday." not in p and "MATERIAL-X" not in p
            and "t_____ a___" in p and "{{" not in p, p[-300:])
         s = Script(k3=[lambda sc: solve_answer(sc, blank={"mismatch": True, "mismatch_reason": "主語が違う"})])
         it = mk(s)
@@ -954,23 +954,101 @@ def t_k3():
         # 場面で言う = 型 + 日本語の 1 文 → 英文 1 つ(2026-12-09)
         p = s.k3_prompts[0]
         ok("K3 の場面で言うは型・日本語・語の数だけを見せる(答えとチェックは見せない)",
-           "get back to + 人" in p and "明日あなたに折り返し連絡します。" in p and "(6 語)" in p
-           and "I'll get back to you tomorrow." not in p and "人を入れた" not in p, p[-300:])
-        s = Script(k3=[lambda sc: solve_answer(sc, say={"answer": "I will get back to you tomorrow"})])
+           "get back to + 人" in p and "彼女は昨日私に折り返し連絡をくれた。" in p and "(6 語)" in p
+           and "She got back to me yesterday." not in p and "人を入れた" not in p, p[-300:])
+        s = Script(k3=[lambda sc: solve_answer(sc, say={"answer": "she got back to me yesterday"})])
         it = mk(s, kind="表現")
-        ok("K3 場面で言うの短縮形・句読点の違いは同じ(作り直さない)", not it["redone"] and len(it["faces"]) == 2, str(it["k3"]))
-        other = lambda sc: solve_answer(sc, say={"answer": "I'll contact you again tomorrow."})  # noqa: E731
+        ok("K3 場面で言うの大小・句読点の違いは同じ(作り直さない)", not it["redone"] and len(it["faces"]) == 2, str(it["k3"]))
+        other = lambda sc: solve_answer(sc, say={"answer": "She contacted me again yesterday."})  # noqa: E731
+        # 頭文字の骨組み(2026-12-09 夕方のユーザーの決め):答えが割れた場面で言うは作り直さず、骨組みを足してもう 1 回 K3
         s = Script(k3=[other])
         it = mk(s, kind="表現")
-        ok("K3 場面で言うの答えが違えば作り直す(理由に AI の答え)", it["redone"] == ["say"] and len(s.k3_prompts) == 2
-           and "I'll contact you again tomorrow." in s.prompts[1] and forms_of(s.k3_schemas[1]) == ["say"], str(it["k3"]))
+        say = [f for f in it["faces"] if f["form"] == "say"]
+        ok("骨組み K3 で答えが割れた場面で言うは作り直さず骨組みを足す: 作る 1・K3 2・面 2", len(s.prompts) == 1
+           and len(s.k3_prompts) == 2 and not it["redone"] and len(it["faces"]) == 2 and say
+           and say[0].get("skeleton_cues") == [1, 2, 3] and it["k3"]["hinted"] == ["say"], str(it["k3"]))
+        # 割れた語(AI の答え She contacted me again yesterday. と違った got・back・to)だけ頭文字、ほかの語は下線だけ
+        ok("骨組み もう 1 回の K3 は骨組みの面だけ・表の骨組みは割れた語だけ頭文字(答えの本文は見せない)",
+           forms_of(s.k3_schemas[1]) == ["say"] and "頭文字の骨組み: ___ g__ b___ t_ __ _________." in s.k3_prompts[1]
+           and "She got back to me yesterday." not in s.k3_prompts[1] and "頭文字の骨組み: " not in s.k3_prompts[0],
+           s.k3_prompts[1][-200:])
+        front = wt.note_fields(it)[wt.FIELDS.index("F2Front")]
+        ok("骨組み カードの表の日本語の下に 1 行(K3 と同じ骨組み)", "頭文字:___ g__ b___ t_ __ _________." in front
+           and front.index("昨日私に") < front.index("頭文字:") < front.index("型を使って"), front)
+        s = Script()
+        it = mk(s, kind="表現")
+        front = wt.note_fields(it)[wt.FIELDS.index("F2Front")]
+        ok("骨組み 割れない面には付けない(表は前と同じ)", not any("skeleton_cues" in f for f in it["faces"])
+           and "頭文字" not in front and len(s.k3_prompts) == 1 and it["k3"]["hinted"] == [], front)
         s = Script(k3=[other, other])
         it = mk(s, kind="表現")
-        ok("K3 場面で言うを作り直しても違えば外す", [f["form"] for f in it["faces"]] == ["blank"]
-           and it["dropped"][0][0] == "say" and "K3 AI の答え" in it["dropped"][0][1][0], str(it["dropped"]))
+        ok("骨組み 骨組みを足しても割れれば外す(作り直さない)", [f["form"] for f in it["faces"]] == ["blank"]
+           and it["dropped"][0][0] == "say" and "K3 AI の答え" in it["dropped"][0][1][0] and not it["redone"]
+           and len(s.prompts) == 1 and len(s.k3_prompts) == 2, str(it["dropped"]))
+        flag = lambda sc: solve_answer(sc, say={"answer": "She contacted me again yesterday.", "mismatch": True,  # noqa: E731
+                                                "mismatch_reason": "時が違う"})
+        s = Script(k3=[flag])
+        it = mk(s, kind="表現")
+        ok("骨組み 訳の食い違いの旗が立った場面で言うは今のまま作り直す(骨組みは付けない)", it["redone"] == ["say"]
+           and not any("skeleton_cues" in f for f in it["faces"]) and "時が違う" in s.prompts[1], str(it["k3"]))
+        both = lambda sc: solve_answer(sc, blank={"mismatch": True, "mismatch_reason": "主語が違う"},  # noqa: E731
+                                       say={"answer": "She contacted me again yesterday."})
+        s = Script(k3=[both])
+        it = mk(s, kind="表現")
+        say = [f for f in it["faces"] if f["form"] == "say"]
+        ok("骨組み 穴の作り直しと骨組みが同じ回: 作り直しは穴だけ・もう 1 回の K3 は 1 回に 2 面・呼び出しは 4 回まで",
+           it["redone"] == ["blank"] and forms_of(s.schemas[1]) == ["blank"] and forms_of(s.k3_schemas[1]) == ["blank", "say"]
+           and len(s.prompts) + len(s.k3_prompts) == 4 and say and say[0].get("skeleton_cues") == [1, 2, 3], str(it["k3"]))
+        # 割れた語が半分を越える(6 語のうち 6 語)= 手がかりが多すぎる → 骨組みを付けず、作り直さずに外す
+        far = lambda sc: solve_answer(sc, say={"answer": "We called him last week."})  # noqa: E731
+        s = Script(k3=[far])
+        it = mk(s, kind="表現")
+        ok("骨組み 割れた語が半分を越えれば骨組みを付けずに外す(作り直さない・K3 は 1 回)", [f["form"] for f in it["faces"]] == ["blank"]
+           and it["dropped"][0][0] == "say" and "多すぎて" in it["dropped"][0][1][-1] and not it["redone"]
+           and len(s.prompts) == 1 and len(s.k3_prompts) == 1 and it["k3"]["hint_over"] == ["say"]
+           and it["k3"]["hinted"] == [], str(it["dropped"]))
+        # 割れた語が無い(AI が語を足しただけ)= 骨組みを付けず今のまま作り直す
+        extra = lambda sc: solve_answer(sc, say={"answer": "She got back to me late yesterday."})  # noqa: E731
+        s = Script(k3=[extra])
+        it = mk(s, kind="表現")
+        ok("骨組み 割れた語が無ければ骨組みを付けず作り直す", it["redone"] == ["say"] and it["k3"]["hinted"] == []
+           and not any("skeleton_cues" in f for f in it["faces"]) and len(s.prompts) == 2, str(it["k3"]))
+        # 骨組みを足した面が 2 回目の K3 で判定できなければ外す(見直しの指摘 1)
+        s = Script(k3=[other, "これは JSON ではない"])
+        it = mk(s, kind="表現")
+        ok("骨組み 骨組みの面が 2 回目の K3 で判定できなければ外す", [f["form"] for f in it["faces"]] == ["blank"]
+           and it["dropped"][0][0] == "say" and "判定できなかった" in it["dropped"][0][1][0]
+           and it["k3"]["redo_unjudged"] == ["say"], str(it["dropped"]))
+        # 作り直した面が 2 回目で判定できない時は今のまま残す(骨組みの面だけ外す)
+        s = Script(k3=[lambda sc: solve_answer(sc, blank={"mismatch": True, "mismatch_reason": "主語が違う"}),
+                       "これは JSON ではない"])
+        it = mk(s, kind="表現")
+        ok("骨組み 作り直した面(骨組みでない)は 2 回目の判定なしでも残す", [f["form"] for f in it["faces"]] == ["blank", "say"]
+           and not it["dropped"], str(it["dropped"]))
+        for name, k3s in (("全部割れる", [other, other]), ("1 回目だけ割れる", [other]), ("割れない", []),
+                          ("穴も落ちる", [both, both])):
+            s = Script(k3=list(k3s))
+            try:
+                mk(s, kind="表現")
+            except ValueError:
+                pass  # 全部の面が落ちた(数えるのは呼び出しだけ)
+            ok(f"骨組み 1 件の呼び出しは 4 回まで({name})", len(s.prompts) + len(s.k3_prompts) <= 4,
+               f"{len(s.prompts)} + {len(s.k3_prompts)}")
+        faces = [("say", dict(GOOD["say"], form="say", skeleton_cues=[1]))]
+        ok("骨組み もう骨組みのある面は骨組みの候補にしない(2 回足さない)",
+           wm.split_say(faces, {0: ["K3 AI の答え「x」が正解「y」と違う"]}, {0: "x"}) == ({}, []))
+        wm.reset_stats()
+        mk(Script(k3=[other]), kind="表現")  # 骨組み・通る
+        mk(Script(k3=[other, other]), kind="表現")  # 骨組み・外す
+        mk(Script(k3=[other, "これは JSON ではない"]), kind="表現")  # 骨組み・判定なし = 通ったに数えない(見直しの指摘 2)
+        mk(Script(k3=[far]), kind="表現")  # 頭文字が多すぎて外す
+        line = wm.stats_line("試し")
+        ok("骨組み 関所の数の 1 行に骨組みの面・通った数(判定なしは数えない)・多すぎて外した数",
+           "骨組み 3 面(通った 1・頭文字が多すぎて外した 1)" in line, line)
+        wm.reset_stats()
         face = dict(GOOD["say"], form="say")
         ok("K3 場面で言うの答えが無ければ判定できず(None)", wm.judge_solved(face, {"answer": ""}) is None)
-        ok("K3 場面で言うの言い換えは違う", wm.judge_solved(face, {"answer_text": "I'll call you back tomorrow."}) != [])
+        ok("K3 場面で言うの言い換えは違う", wm.judge_solved(face, {"answer_text": "She called me back yesterday."}) != [])
         face = dict(GOOD["discriminate"], form="discriminate", choices=["objected", "opposed", "opposed to"])
         ok("K3 記号だけの答え(B)は見せた並びの選択肢", wm.judge_solved(face, {"answer": "B"}) == []
            and wm.judge_solved(face, {"answer": "(A)"})[0].startswith("K3 AI の答え「objected」"))
@@ -1835,8 +1913,8 @@ def t_say_label():
         import glob
         face = dict(GOOD["say"], form="say")
         front, back, say = wt.FORMS["say"](face)
-        ok("表は型・日本語の 1 文・語の数。お題と答えは無い", "get back to + 人" in front and "明日あなたに折り返し連絡します。" in front
-           and "(6 語)" in front and "topics" not in front and "get back to you" not in front, front)
+        ok("表は型・日本語の 1 文・語の数。お題と答えは無い", "get back to + 人" in front and "彼女は昨日私に折り返し連絡をくれた。" in front
+           and "(6 語)" in front and "topics" not in front and "got back to me" not in front, front)
         ok("裏は答えの見出しとチェック・FnSay は答えの英文", "答え" in back and "人を入れた" in back and say == face["answer"], back)
         v = {f"F{n}Front": "" for n in range(1, 5)}
         v["F2Front"] = front

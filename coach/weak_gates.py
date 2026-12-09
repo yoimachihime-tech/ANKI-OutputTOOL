@@ -18,6 +18,7 @@ LIMITS = {
     "say_max_words": 18,  # K2:答えの英文の語の数
     "pattern_min_word": 4,  # K3:型の英語の語のうち、この文字数以上の語を「型の語」として答えの中に探す
     "pattern_min_hits": 1,  # K3:型の語が答えにこの数以上あれば「型を使っている」(型にそういう語が無ければ見ない)
+    "skeleton_max_cue_ratio": 0.5,  # K3:骨組みで頭文字を出す語(割れた語)が答えの語のこの割合を越えたら骨組みを付けず外す
 }
 WORD_RE = re.compile(r"[A-Za-z']+")
 
@@ -49,7 +50,7 @@ def shown_front(face: dict) -> str:
     if f == "blank":
         return face["ja"] + " " + wt.fill(face["sentence"], wt.hint_for(face["answer"]))
     if f == "say":
-        return face["ja"]  # 型は見せて使う物なので外す。日本語の 1 文に答えの英語が出てはいけない
+        return face["ja"]  # 型は見せて使う物なので外す。日本語の 1 文に答えの英語が出てはいけない(頭文字の骨組みも外す = 頭文字 t・i を答えの語と取り違えない。骨組みは skeleton_ok で別に見る)
     return ""  # meaning(英語の語が問い)は K1 の外
 
 
@@ -60,7 +61,7 @@ def _front_len(face: dict) -> int:
     if f == "blank":
         return len(face["ja"]) + len(face["sentence"])
     if f == "say":
-        return len(face["pattern"]) + len(face["ja"])
+        return len(face["pattern"]) + len(face["ja"])  # 骨組みは数えない(長さは say_max_words で決まる。数えると骨組みを足しただけで落ちる)
     return len(face["word"]) + len(face["example"])
 
 
@@ -114,7 +115,46 @@ def _say_problems(face: dict) -> list:
         why.append("K3 答えが 1 文でない")
     if not uses_pattern(face["pattern"], face["answer"]):
         why.append(f"K3 答えに型の語が無い: {', '.join(pattern_words(face['pattern']))}")
+    if "skeleton_cues" in face and not skeleton_ok(face["answer"], face["skeleton_cues"]):
+        why.append("K1 頭文字の骨組みに、割れた語の頭文字のほかの綴りが出る")
     return why
+
+
+def _showable(word: str) -> bool:
+    """骨組みで頭文字を出せる語(英数字 2 文字以上。1 文字の語 I・a は頭文字が答えそのもの)。"""
+    return sum(ch.isalnum() for ch in word) >= 2
+
+
+def skeleton_ok(answer: str, cues) -> bool:
+    """骨組み(weak_type.skeleton)に出る英数字が、cues の語の頭文字だけか(ほかの語・2 文字目からは下線)。
+    cues は答えの語の番号の並び(範囲の外・数でない物があれば NG。頭文字を 1 つも出さない骨組みも NG)。
+    骨組みは K1(表に答えの語が見えるか)の外 = 頭文字の t や i を答えの語 the・I と取り違えないよう、ここで別に見る。"""
+    words = wt.SKEL_WORD_RE.findall(answer)
+    if not isinstance(cues, list) or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(words)
+                                             for i in cues):
+        return False
+    want = [words[i][0] for i in sorted(set(cues)) if _showable(words[i])]
+    got = [ch for ch in wt.skeleton(answer, cues) if ch.isalnum()]
+    return bool(want) and got == want
+
+
+def skeleton_cues(answer: str, got: str) -> list:
+    """K3 の AI の答え got と正解 answer の語の並びを比べ、正解側で置き換え・足しになった語の番号(頭文字を出せる語だけ)。
+    AI が余分な語を足しただけ(正解側に違う語が無い)なら空 = 骨組みを付けない。大小は見ない。"""
+    want = [w.lower() for w in wt.SKEL_WORD_RE.findall(answer)]
+    have = [w.lower() for w in wt.SKEL_WORD_RE.findall(got or "")]
+    words = wt.SKEL_WORD_RE.findall(answer)
+    out = []
+    for op, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, have, want, autojunk=False).get_opcodes():
+        if op in ("replace", "insert"):
+            out += [j for j in range(j1, j2) if _showable(words[j])]
+    return out
+
+
+def skeleton_too_many(answer: str, cues) -> bool:
+    """頭文字を出す語が答えの語の LIMITS の割合を越える = 手がかりが多すぎる(骨組みを付けずに外す)。"""
+    n = len(wt.SKEL_WORD_RE.findall(answer))
+    return not n or len(cues) > LIMITS["skeleton_max_cue_ratio"] * n
 
 
 # 同じ英文とみなす決まり(場面で言うの K3。2026-12-09)。大小・句読点・空白を外し、短縮形を開く。

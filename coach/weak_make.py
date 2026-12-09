@@ -4,6 +4,8 @@
 - 頼みの文は coach/prompts/ の下(読み込みは gemini_client と同じ作り = {{name}} の差し込み)。
 - 答えは構造化出力。答えの形(スキーマ)は面の形の表(FORM_SCHEMAS)から組む = 新しい種類はコードを直さずに足せる。
 - 関所(weak_gates):K6(大小・句読点・空白だけの直し)は AI を呼ぶ前。面の関所で落ちた面だけを 1 回作り直し、まだ落ちる面は外す。
+- 流れ:作る → 機械の関所 → K3 → (落ちた面だけ作り直し / 場面で言うで答えが割れた面は作り直さず、割れた語だけ頭文字の骨組みを足す。
+  割れた語が半分を越える面は外す)→ その面だけもう 1 回 K3 → まだ落ちる面・骨組みの面で判定できない面は外す。呼び出しは 1 件あたり最大 4 回(作る・K3・作り直し・K3)のまま。
 """
 from __future__ import annotations
 
@@ -230,7 +232,9 @@ def solve_text(face: dict) -> str:
                 f"問い: 頭文字と下線の所に入る語({n} 語)を答える")
     if f == "say":
         n = len(face["answer"].split())
-        return (f"{head}\n型: {face['pattern']}\n日本語: {face['ja']}\n"
+        cues = face.get("skeleton_cues")
+        skel = f"頭文字の骨組み: {wt.skeleton(face['answer'], cues)}\n" if cues else ""
+        return (f"{head}\n型: {face['pattern']}\n日本語: {face['ja']}\n{skel}"
                 f"問い: 型を使って、この日本語を英語の 1 文({n} 語)で言う")
     raise ValueError(f"K3 で解けない面の形: {f}")
 
@@ -281,9 +285,36 @@ def judge_solved(face: dict, r) -> list:
     return why + flags
 
 
-def solve_problems(faces: list, positions, call, api_key: str, model: str, table: dict) -> tuple:
+SAY_SPLIT = "K3 AI の答え"  # judge_solved の場面で言うの「答えの英文が違う」の理由の頭
+
+
+def split_say(faces: list, k3: dict, answers: dict) -> tuple:
+    """K3 で答えの英文だけが割れた場面で言うの面を分ける(もう骨組みのある面は候補にしない)。answers = {位置: AI の答え}。
+    返り値 ({位置: 頭文字を出す語の番号}, [頭文字が多すぎて外す位置])。
+    - 割れた語(AI の答えと違った正解の語)だけに頭文字を出す骨組みを足し、もう 1 回 K3 にかける。
+    - 割れた語が答えの語の半分を越える(weak_gates.LIMITS)= 手がかりが多すぎる → 骨組みを付けず外す。
+    - 割れた語が無い(AI が語を足しただけ・語は同じ)→ どちらにも入れない(今のまま作り直し)。"""
+    import weak_gates as g
+    hinted, over = {}, []
+    for i in sorted(k3):
+        face = faces[i][1]
+        if not (faces[i][0] == "say" and face is not None and "skeleton_cues" not in face
+                and k3[i] and all(str(r).startswith(SAY_SPLIT) for r in k3[i])):
+            continue
+        cues = g.skeleton_cues(face["answer"], answers.get(i, ""))
+        if not cues:
+            continue
+        if g.skeleton_too_many(face["answer"], cues):
+            over.append(i)
+        else:
+            hinted[i] = cues
+    return hinted, over
+
+
+def solve_problems(faces: list, positions, call, api_key: str, model: str, table: dict, answers: dict = None) -> tuple:
     """faces: [(形, 面 or None)]。positions の面のうち表の solve.forms の物を、1 回の呼び出しでまとめて解かせる。
-    返り値 ({位置: [理由]}, [判定できなかった位置], 呼んだか)。呼ぶ段の失敗(上限・回線)はそのまま投げる。"""
+    返り値 ({位置: [理由]}, [判定できなかった位置], 呼んだか)。呼ぶ段の失敗(上限・回線)はそのまま投げる。
+    answers に辞書を渡すと、AI の答えの本文を {位置: 文字} で入れる(骨組みの割れた語を決めるのに使う)。"""
     spec = table.get("solve")
     if not spec:
         return {}, [], False
@@ -303,7 +334,10 @@ def solve_problems(faces: list, positions, call, api_key: str, model: str, table
     got = raw.get("faces") if isinstance(raw.get("faces"), dict) else {}
     probs, unjudged = {}, []
     for i in todo:
-        why = judge_solved(faces[i][1], got.get(faces[i][0]))
+        r = got.get(faces[i][0])
+        if answers is not None and isinstance(r, dict):
+            answers[i] = _clean(r.get("answer_text")) or _clean(r.get("answer"))
+        why = judge_solved(faces[i][1], r)
         if why is None:
             unjudged.append(i)
         elif why:
@@ -328,7 +362,8 @@ STATS = {}
 
 def reset_stats() -> None:
     STATS.clear()
-    STATS.update(items=0, k3_fail=0, k3_dropped=0, k3_unjudged=0, k4_redo=0, k4_dropped=0, kinds={})
+    STATS.update(items=0, k3_fail=0, k3_dropped=0, k3_unjudged=0, k3_hinted=0, k3_hint_kept=0, k3_hint_over=0, k4_redo=0,
+                 k4_dropped=0, kinds={})
 
 
 reset_stats()
@@ -339,6 +374,12 @@ def _count(kind, first_probs, redone, dropped, k3_log, k3_bad, all_failed) -> No
     STATS["k3_fail"] += len(k3_log.get("fails", []))
     STATS["k3_dropped"] += len(k3_bad)
     STATS["k3_unjudged"] += len(k3_log.get("unjudged", []))
+    hinted = k3_log.get("hinted", [])
+    STATS["k3_hinted"] += len(hinted)
+    # 通った = 骨組みの面のうち、外した面にも 2 回目の判定なしにも無い物(見直しの指摘 2)
+    gone = {f for f, _r in dropped} | set(k3_log.get("redo_unjudged", []))
+    STATS["k3_hint_kept"] += sum(1 for f in hinted if f not in gone)
+    STATS["k3_hint_over"] += len(k3_log.get("hint_over", []))
     STATS["k4_redo"] += sum(1 for rs in first_probs.values() if any(str(r).startswith("K4") for r in rs))
     STATS["k4_dropped"] += sum(1 for _f, rs in dropped if any(str(r).startswith("K4") for r in rs))
     k = STATS["kinds"].setdefault(kind, {"items": 0, "redo": 0, "dropped": 0, "all_failed": 0})
@@ -356,7 +397,7 @@ def stats_line(label: str) -> str:
     kinds = " / ".join(f"{n} {k['items']} 件: 作り直し {k['redo']} 面・外した {k['dropped']} 面・全部落ち {k['all_failed']} 件"
                        for n, k in sorted(s["kinds"].items()))
     return (f"関所の数({label}): AI で作った {s['items']} 件 / K3 落ちた面 {s['k3_fail']}・外した面 {s['k3_dropped']}・"
-            f"判定なし {s['k3_unjudged']} / K4 作り直し {s['k4_redo']} 面・外した {s['k4_dropped']} 面 / {kinds}")
+            f"判定なし {s['k3_unjudged']}・骨組み {s.get('k3_hinted', 0)} 面(通った {s.get('k3_hint_kept', 0)}・頭文字が多すぎて外した {s.get('k3_hint_over', 0)})/ K4 作り直し {s['k4_redo']} 面・外した {s['k4_dropped']} 面 / {kinds}")
 
 
 def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: str, source: str = "",
@@ -379,18 +420,35 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
     faces = [(f, normalize_face(f, raw_faces.get(f), seed)) for f in forms]
     probs = face_problems(faces, original)
     # K3:機械の関所を通った面を、まとめて 1 回 AI に解かせる
+    k3_answers = {}
     k3, unjudged, _called = solve_problems(faces, [i for i in range(len(faces)) if i not in probs], call, api_key, model,
-                                           table)
+                                           table, answers=k3_answers)
     k3_log = {"fails": [[forms[i], k3[i]] for i in sorted(k3)], "unjudged": [forms[i] for i in unjudged]}
     for i, rs in k3.items():
         probs.setdefault(i, []).extend(rs)
     redone = []
     k3_bad = {}
     first_probs = {i: list(rs) for i, rs in probs.items()}  # 数え用(1 回目の関所で落ちた面と理由)
+    # 場面で言うで K3 の答えが割れた面(答えの英文が違うだけ)は作り直さず、表に骨組み(割れた語だけ頭文字・ほかは下線)を
+    # 足して下のもう 1 回の K3 にかける(2026-12-09 夕方のユーザーの決め)。呼び出しは増えない(作り直しの後の K3 と同じ 1 回に
+    # 入れる = 骨組みの面だけなら作り直しの 1 回が減る)。訳の食い違いの旗が立った面・割れた語の無い面は今のまま作り直す。
+    # 割れた語が半分を越える面は手がかりが多すぎるので骨組みを付けずに外す
+    hinted, over = split_say(faces, k3, k3_answers)
+    for i, cues in hinted.items():
+        faces[i] = (forms[i], dict(faces[i][1], skeleton_cues=cues))
+        del probs[i]
+    over_bad = {}
+    for i in over:
+        import weak_type as wt
+        n = len(wt.SKEL_WORD_RE.findall(faces[i][1]["answer"]))
+        over_bad[i] = list(probs.pop(i)) + [f"K3 割れた語が多すぎて骨組みを付けない({n} 語の半分を越える)"]
+    k3_log["hinted"] = [forms[i] for i in sorted(hinted)]
+    k3_log["hint_over"] = [forms[i] for i in over]
+    bad = []
     if probs:
         bad = sorted(probs)
         redone = [forms[i] for i in bad]
-        current = {f: face for f, face in faces if face}
+        current = {f: {k: v for k, v in face.items() if k != "skeleton_cues"} for f, face in faces if face}
         text = _prompt(REDO_PROMPT, common_rules=common,
                        face_spec=face_spec(redone, table, [i + 1 for i in bad]),
                        problems="\n".join(f"- 面 {i + 1}「{forms[i]}」: {' / '.join(probs[i])}" for i in bad),
@@ -402,11 +460,19 @@ def make_item(kind: str, material: str, api_key: str, model: str, *, guid_src: s
         raw2_faces = raw2.get("faces") if isinstance(raw2.get("faces"), dict) else {}
         for i in bad:
             faces[i] = (forms[i], normalize_face(forms[i], raw2_faces.get(forms[i]), seed))
-        # 作り直した面のうち機械の関所を通った物だけ、もう 1 回 K3(まだ落ちれば外す)
+    if bad or hinted:
+        # 作り直した面と骨組みを足した面のうち機械の関所を通った物だけ、もう 1 回 K3(まだ落ちれば外す)
         after = face_problems(faces, original)
-        k3_bad, unj2, _called = solve_problems(faces, [i for i in bad if i not in after], call, api_key, model, table)
+        again = sorted(i for i in bad + list(hinted) if i not in after)
+        k3_bad, unj2, _called = solve_problems(faces, again, call, api_key, model, table)
+        # 骨組みの面は 2 回目で判定できなければ外す(骨組みで 1 通りに決まると確かめられていない。見直しの指摘 1)
+        for i in unj2:
+            if i in hinted:
+                k3_bad[i] = ["K3 骨組みを足した面を判定できなかった"]
         k3_log["redo_fails"] = [[forms[i], k3_bad[i]] for i in sorted(k3_bad)]
         k3_log["unjudged"] += [forms[i] for i in unj2]
+        k3_log["redo_unjudged"] = [forms[i] for i in unj2]
+    k3_bad.update(over_bad)
     # まだ落ちる面を外す。先に K3 で落ちた面、次に機械の関所(1 つずつ外して見直す = 外した面との K4 で落ちていた面は残る)
     dropped = [[faces[i][0], k3_bad[i]] for i in sorted(k3_bad)]
     for i in sorted(k3_bad, reverse=True):

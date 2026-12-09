@@ -139,6 +139,15 @@ DUMMY = {
                       '<ul class="check"><li>to の後が -ing になっているか</li><li>be 動詞を入れたか</li></ul></div>',
             "F1Say": "I am used to getting up early.[sound:mk_dummy_s.mp3]"}],
 }
+# 骨組みつきの場面で言う(2026-12-09 夕方。K3 で答えが割れた面だけ・割れた語だけ頭文字)。表は weak_type が描く形を
+# そのまま使う(手で写さない)。割れた語 = K3 の AI の答え She contacted me again yesterday. と違った got・back・to
+import weak_type as _wt  # noqa: E402
+_SKEL_FACE = {"form": "say", "pattern": "get back to + 人", "ja": "彼女は昨日私に折り返し連絡をくれた。",
+              "answer": "She got back to me yesterday.", "checks": ["get back to の後に人を置いた", "昨日のことを過去の形で言った"],
+              "skeleton_cues": [1, 2, 3]}
+_SF, _SB, _SS = _wt.FORMS["say"](_SKEL_FACE)
+DUMMY[WEAK].append({"Key": "mk-dummy-3", "Kind": "表現", "Why": "折り返しの連絡は get back to + 人。", "Source": "見本(ダミー)",
+                    "F1Front": _SF, "F1Back": _SB, "F1Say": _SS + "[sound:mk_dummy_s.mp3]"})
 REPLAY = ('<a class="replay-button soundLink" href="#"><svg class="playImage" viewBox="0 0 64 64" version="1.1">'
           '<circle cx="32" cy="32" r="29"></circle><path d="M56.502,32.301l-37.502,20.101l0.329,-40.804l37.173,20.703Z"></path>'
           '</svg></a>')
@@ -176,6 +185,13 @@ def draw(col, out_dir: str) -> None:
                     doc = (f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head>"
                            f"<body class='card card{c.ord + 1} nightMode night_mode'>{body}</body></html>")
                     frames.append((f"{mname} / {c.template()['name']} / {side}", doc))
+    # 骨組みつきの面:表の日本語の下に頭文字の行が出る・裏の答えの前にも残る(FrontSide)・割れた語だけ頭文字(2 文字目は出ない)
+    skel = [h for t, h in frames if t.startswith(WEAK) and "頭文字:" in h]
+    shown = re.search(r"頭文字:([^<]*)<", skel[0]).group(1) if skel else ""
+    ok("5 母艦 弱点 v1: 骨組みつきの面の表と裏に頭文字の行", len(skel) == 2
+       and htmlmod.unescape(shown) == "___ g__ b___ t_ __ _________.", htmlmod.unescape(shown))
+    ok("5 母艦 弱点 v1: 骨組みの無い面には頭文字の行が無い",
+       sum(1 for t, h in frames if t.startswith(WEAK) and "頭文字:" not in h) == 4)
     # JS の文法(node の new Function)。node が無い・落ちたら NG
     js_path = os.path.join(out_dir, "card_look_js.json")
     with open(js_path, "wb") as f:
