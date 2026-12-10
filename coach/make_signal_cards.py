@@ -48,6 +48,8 @@ SIGNALS = [
 ]
 # 中身の一部を today_pick.py が毎晩書き換える合図(ここは作る時と、題・押し方だけを書く)
 PICK_OWNS = {"outside1"}
+# 「すること」の欄を write_cue.py が毎朝書き換える合図(2026-12-10。今日の材料と 3 つの問い)
+CUE_OWNS = {"write3"}
 FRONT = """<div class="sig"><div class="t">{{題}}</div><div class="d">{{すること}}</div>
 {{#リンク}}<a class="go" href="{{リンク}}">{{リンクの文字}}</a>{{/リンク}}
 <div class="p">{{押し方}}</div></div>"""
@@ -101,6 +103,9 @@ def plan(col, cfg):
         if key in PICK_OWNS:
             # 「すること・リンク・リンクの文字」の持ち主は today_pick.py(毎晩書き換える)。ここでは触らない
             fields = [fields[0]] + cur[1:4] + fields[4:]
+        elif key in CUE_OWNS:
+            # 「すること」の持ち主は write_cue.py(毎朝、今日の材料を載せる)。ここでは触らない
+            fields = [fields[0], cur[1]] + fields[2:]
         if cur != fields:
             edits.append((nid, key, fields))
     conf = {c["name"]: c for c in col.decks.all_config()}.get(PRESET)
