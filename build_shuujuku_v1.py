@@ -154,9 +154,12 @@ def _example_back(n: int) -> str:
 
 FRONT_TMPL = (
     '<div class="mk r02">' + _HEAD + _PATTERN
-    + '<div class="lbl">この型で、英語で言う</div>'
+    + '<div class="lbl">この型で、英語で言う(型が言えれば正解)</div>'
     + "".join(_example_front(n) for n in range(1, MAX_EXAMPLES + 1))
-    + '<div class="hint">声に出して言えたら裏へ。裏で音声に重ねてもう 1 回。</div></div>'
+    # 2026-12-10 ユーザーの選び(A):型の練習なので、程度の語(とても・かなり)の有無や
+    # 語の選び方(user-friendly と easy to use)は違ってよい = 細部で「難しい」にしない
+    + '<div class="hint">型が言えたら正解。「とても・かなり」の有無や、user-friendly と easy to use'
+      ' のような語の選び方は違ってよい。言えたら裏へ。裏で音声に重ねてもう 1 回。</div></div>'
 )
 BACK_TMPL = (
     '<div class="mk r02">' + _HEAD + _PATTERN + '<hr id="answer">'
