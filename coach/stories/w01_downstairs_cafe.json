@@ -316,6 +316,7 @@
     },
     {
       "ep": 4,
+      "audio_rev": 2,
       "title": "Downstairs Café 第4話 火曜日の秘密",
       "target_words": [
         [
@@ -337,11 +338,11 @@
       "listen": [
         [
           "Mia",
-          "Good morning, Mr. Sato. Ken found your notebook."
+          "Morning, Ken. Did Mr. Sato get his notebook?"
         ],
         [
           "Ken",
-          "Here it is. I'm sorry, we read one or two pages."
+          "Yes. I told him we read one or two pages."
         ],
         [
           "Mia",
@@ -376,7 +377,7 @@
           "Of course. I'll make the tea. Carefully."
         ]
       ],
-      "listen_ja": "ミア:おはようございます、佐藤さん。ケンが手帳を見つけたんです。<br>ケン:これです。すみません、1、2 ページ読んでしまいました。<br>ミア:ところで、日曜の夜に見た明かりは私。パンを焼いてたの。<br>ケン:佐藤さんは怒っていないそうです。迷惑のおわびに、ある案で埋め合わせたいって。<br>ミア:案? もう少し詳しく話してもらえる?<br>ケン:昔は作家だったそうです。火曜の夕方に、ここで短い物語を読みたいって。<br>ミア:火曜? 店が休みの日に?<br>ケン:そこがいいんです。静かで、お茶とケーキがあって。物語は人を引きつけるって。<br>ミア:すてき。ケン、手伝える?<br>ケン:もちろん。お茶をいれます。丁寧に。",
+      "listen_ja": "ミア:おはよう、ケン。佐藤さんは手帳を受け取った?<br>ケン:はい。1、2 ページ読んでしまったことも話しました。<br>ミア:ところで、日曜の夜に見た明かりは私。パンを焼いてたの。<br>ケン:佐藤さんは怒っていないそうです。迷惑のおわびに、ある案で埋め合わせたいって。<br>ミア:案? もう少し詳しく話してもらえる?<br>ケン:昔は作家だったそうです。火曜の夕方に、ここで短い物語を読みたいって。<br>ミア:火曜? 店が休みの日に?<br>ケン:そこがいいんです。静かで、お茶とケーキがあって。物語は人を引きつけるって。<br>ミア:すてき。ケン、手伝える?<br>ケン:もちろん。お茶をいれます。丁寧に。",
       "read": "The first Tuesday reading was small. Mia put eight chairs in a circle and turned off the big lights. Ken made a pot of tea and cut the cake into thin slices so there would be enough for everyone.<br><br>Six people came. The two students were there, and so was the girl with the red scarf. Mr. Sato sat by the window with his notebook open on his knees.<br><br>He read three short stories, each one about a stranger he had watched in the café. He never used their names, but the people in the room began to smile when they recognized a small detail, a laugh or a scarf or a cup held in both hands.<br><br>When he finished, nobody wanted to leave. The students asked how he chose what to write. \"I only write one sentence a day,\" he said. \"The rest of the time, I listen.\"<br><br>After everyone had gone, Mia counted the empty cups. \"Next Tuesday,\" she said, \"we need more chairs.\" Ken was already writing it down.",
       "read_ja": "最初の火曜の朗読会は小さかった。ミアは椅子を 8 脚、輪に並べ、大きな明かりを消した。ケンはお茶をポットでいれ、全員に行き渡るようケーキを薄く切った。<br><br>6 人が来た。あの 2 人の学生も、赤いマフラーの女の子もいた。佐藤さんは窓ぎわに座り、手帳をひざの上に開いていた。<br><br>彼は短い物語を 3 つ読んだ。どれも、このカフェで見かけた知らない人の話だった。名前は一度も出さなかったが、部屋の人たちは小さな特徴、笑い声やマフラーや両手で持ったカップに気づくと、ほほえみ始めた。<br><br>読み終えても、だれも帰りたがらなかった。学生たちが、何を書くかどう選ぶのかと尋ねた。「1 日に 1 文しか書かないんです。あとの時間は、聞いているんですよ」<br><br>みんなが帰った後、ミアは空のカップを数えた。「次の火曜は、椅子がもっと要るわね」ケンはもうそれを書き留めていた。",
       "retell_keywords": [

@@ -94,13 +94,7 @@ def vary(data, a="Well,", b="So"):
 
 def w50():
     with open(W50_PATH, encoding="utf-8") as f:
-        d = json.load(f)
-    # 入れた W50 の第 4 話は、声の無い Mr. Sato に話しかける形(2026-12-11 のユーザーの声で見つかった外れ)。
-    # 本物の JSON は Anki のノートと同じに残し、見本としてだけ呼びかけを外す
-    line = d["episodes"][3]["listen"][0]
-    line[1] = line[1].replace("Good morning, Mr. Sato. Ken found your notebook.",
-                              "Good morning. Ken found Mr. Sato's notebook.")
-    return d
+        return json.load(f)
 
 
 def raw_answer(data, series="Test Café"):
@@ -558,45 +552,49 @@ def pythonw_guard(work):
     ok(rc == 0 and rc2 == 0, "stdout が無くても止まらない", (rc, rc2))
 
 
-def names_tags(work):
-    print("[名前の札] 話し手の名前(2026-12-11)")
-    import story_names
+def refresh(work):
+    print("[書き直し] 入れた週を JSON に合わせる(story_refresh.py・2026-12-11)")
+    import story_refresh
     from anki.collection import Collection
     d = w50()
-    ok(bs.speaker_names(d, d["episodes"][0]) == {"Mia": "ミア", "Ken": "ケン"},
-       "listen_ja の行の頭から名前を取る", bs.speaker_names(d, d["episodes"][0]))
-    d2 = copy.deepcopy(d)
-    d2["cast"] = [{"name": "Mia", "ja_name": "ミア2"}]
-    ok(bs.speaker_names(d2, d2["episodes"][0])["Mia"] == "ミア2", "登場人物の表があればそれを先に使う")
-    f = bs.note_fields(d, d["episodes"][0])
-    ok(">ミア</div>" in f["Listen"] and ">ケン</span>" in f["ListenAudio"] and ">ミア</div>" in f["Lines"],
-       "聞くの吹き出し・表の丸・声の吹き出しに名前が出る")
-    ok("ミア" not in bs.note_fields(d, d["episodes"][0], names=False)["ListenAudio"], "names=False は札なし")
-    w = os.path.join(work, "names")
+    ep4 = d["episodes"][3]
+    ok(ep4.get("audio_rev") == 2 and bs.media_names(d, ep4)[1].endswith("_ep4_listen_r2.mp3")
+       and bs.media_names(d, d["episodes"][0])[1].endswith("_ep1_listen.mp3"),
+       "audio_rev のある話だけ音声の名前が替わる")
+    w = os.path.join(work, "refresh")
     path = make_col(w)
-    sm.publish.write_json(os.path.join(sm.STORIES_DIR, "w50_names.json"), d)
+    sm.publish.write_json(os.path.join(sm.STORIES_DIR, "w50_refresh.json"), d)
     try:
         col = Collection(path)
-        todo, odd = story_names.plan(col)
-        ok(not todo and not odd, "新しく作った週は札があるので書く物が無い", (len(todo), odd))
-        old = bs.note_fields(d, d["episodes"][1], names=False)
-        guid = story_names.genanki.guid_for("mokan-story", d["series"], d["week"], 2)
+        todo, media = story_refresh.plan(col)
+        ok(not todo and not media, "作ったままの週は書く物が無い", (len(todo), list(media)))
+        guid = bs.note_guids(d, d["episodes"][1])["story"]
         nid = col.db.scalar("select id from notes where guid = ?", guid)
         note = col.get_note(nid)
-        note["Listen"], note["ListenAudio"] = old["Listen"], "手で直した中身"
+        note["Listen"] = "古い中身"
         col.update_notes([note])
-        todo, odd = story_names.plan(col)
-        ok(len(todo) == 1 and todo[0][1] == "Listen" and len(odd) == 1,
-           "札の無い形は書く・作った時と違う欄は書かずに出す", (todo, odd))
+        before = (col.card_count(), col.note_count())
         col.close(downgrade=False)
-        story_names.main(["--col", path, "--apply"])
+        d2 = copy.deepcopy(d)
+        d2["episodes"][0]["audio_rev"] = 3
+        sm.publish.write_json(os.path.join(sm.STORIES_DIR, "w50_refresh.json"), d2)
         col = Collection(path)
+        todo, media = story_refresh.plan(col)
+        ok(sorted((k, n, f) for _i, k, n, f, _v in todo)
+           == [("story", 1, "Listen"), ("story", 1, "ListenAudio"), ("story", 2, "Listen"), ("voice", 1, "Audio")]
+           and sorted(media) == [bs.media_names(d2, d2["episodes"][0])[1], bs.media_names(d2, d2["episodes"][0])[2]],
+           "違う欄と、無い音声だけを出す", (todo and [(k, n, f) for _i, k, n, f, _v in todo], list(media)))
+        col.close(downgrade=False)
+        rc = story_refresh.main(["--col", path, "--apply"])
+        col = Collection(path)
+        todo, media = story_refresh.plan(col)
         note = col.get_note(nid)
-        ok(">ミア</div>" in note["Listen"] and note["ListenAudio"] == "手で直した中身",
-           "--apply で札の無い欄だけ書いた")
+        ok(rc == 0 and not todo and not media and note["Listen"] != "古い中身"
+           and (col.card_count(), col.note_count()) == before,
+           "--apply で書き、音声を入れ、ノートとカードの数は同じ", (rc, len(todo), list(media)))
         col.close(downgrade=False)
     finally:
-        os.remove(os.path.join(sm.STORIES_DIR, "w50_names.json"))
+        os.remove(os.path.join(sm.STORIES_DIR, "w50_refresh.json"))
 
 
 def main():
@@ -608,7 +606,7 @@ def main():
                          ("回数と字数", lambda: counts_saved(work)), ("--col", lambda: col_trial_no_write(work)),
                          ("朝の組", lambda: morning_guard(work)), ("本物の流れ", lambda: real_path(work)),
                          ("pythonw", lambda: pythonw_guard(work)),
-                         ("名前の札", lambda: names_tags(work))):
+                         ("書き直し", lambda: refresh(work))):
             try:
                 fn()
             except Exception as e:  # noqa: BLE001 — 1 つが落ちても残りを回す(落ちた物は NG に数える)
