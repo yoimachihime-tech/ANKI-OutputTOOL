@@ -40,6 +40,8 @@ ANSWERS_PATH = publish.ANSWERS_PATH
 NOTICE_CLOSE_DAYS = 14  # 「わかりました」だけの知らせは、答えが無ければ 14 日で一覧から外す(量の自動の閉じるまでの日と同じ)
 WEEKDAYS = "月火水木金土日"
 JA_RE = re.compile(r"[぀-ヿ㐀-鿿]")
+# 敬称付きの呼びかけ(文頭か読点の後の「Mr. Sato.」「Ms. Lee,」)。敬称は閉じた種類の語 = 数え方の決まり
+VOCATIVE_RE = re.compile(r"(?:^|,\s*)((?:Mr|Mrs|Ms|Dr)\.?\s+)([A-Z][a-z]+)\s*(?=[.!?,]|$)")
 # 予備のモデルへ切り替えた時に AI の回数を 1 回足す所(generate の間だけ置く)。gemini_client の中の同じモデルへの
 # やり直し(1 回につき最大 2 回)は数えない(DESIGN.md の S6「AI の回数の数え方」)
 EXTRA_CALL = None
@@ -365,6 +367,13 @@ def episode_problems(ep: dict, voices: dict, rules: dict, old_sentences: set = f
         if who not in voices:
             p.append(f"第{n}話 声の無い話し手 {who}")
             break
+    # 声の無い人に呼びかける会話 = その人が場面にいるのに話さず、ほかの人が言葉を伝える形になる
+    # (2026-12-11 のユーザーの声:W50 第 4 話「佐藤に挨拶して手帳を渡した後、佐藤を除いた 2 人で話が進み時系列が飛ぶ」)
+    for i, (_who, line) in enumerate(lines):
+        for m in VOCATIVE_RE.finditer(line):
+            if not any(m.group(2) in str(v) for v in voices):
+                p.append(f"第{n}話 聞くの {i + 1} 行目で声の無い人「{m.group(1)}{m.group(2)}」に話しかけている")
+                break
     lo, hi = rules["シャドーイングの行の数"]
     if not lo <= len(ep["shadow"]) <= hi:
         p.append(f"第{n}話 シャドーイングの行が {len(ep['shadow'])}(範囲 {lo}〜{hi})")

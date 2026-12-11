@@ -25,5 +25,6 @@ Put at most {{weak_per_ep}} of these per episode, only where it sounds natural, 
 Rules:
 - English fields contain no Japanese. Japanese fields are Japanese (not English only).
 - Do not reuse any sentence from earlier episodes of the series. Keep the characters, places and running details consistent.
+- In the listen scene, only the listed characters are present. Other people may be mentioned, but they are not in the scene: nobody greets them, speaks to them or hands things to them, and nobody relays their words as if they were there. listen and read must follow on in time and place.
 - Keep it warm and everyday. No violence, crime, romance, illness or politics.
 - Different episodes should use different situations and vocabulary.

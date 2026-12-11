@@ -94,7 +94,13 @@ def vary(data, a="Well,", b="So"):
 
 def w50():
     with open(W50_PATH, encoding="utf-8") as f:
-        return json.load(f)
+        d = json.load(f)
+    # 入れた W50 の第 4 話は、声の無い Mr. Sato に話しかける形(2026-12-11 のユーザーの声で見つかった外れ)。
+    # 本物の JSON は Anki のノートと同じに残し、見本としてだけ呼びかけを外す
+    line = d["episodes"][3]["listen"][0]
+    line[1] = line[1].replace("Good morning, Mr. Sato. Ken found your notebook.",
+                              "Good morning. Ken found Mr. Sato's notebook.")
+    return d
 
 
 def raw_answer(data, series="Test Café"):
@@ -160,6 +166,10 @@ def gates():
     bad("shadow の番号が外", lambda e, d: e["shadow"][0].__setitem__("line", 99))
     bad("hl の語がその行に無い", lambda e, d: e["shadow"][0].__setitem__("hl", "zebra crossing"))
     bad("声の無い話し手", lambda e, d: e["listen"][0].__setitem__(0, "Bob"))
+    bad("声の無い人に呼びかける", lambda e, d: e["listen"][0].__setitem__(1, "Good morning, Mr. Sato. Here is your notebook."))
+    d2 = copy.deepcopy(good)
+    d2["episodes"][0]["listen"][0][1] = "Mr. Sato called me yesterday."
+    ok(not any("話しかけて" in x for x in sm.week_problems(d2, r)), "声の無い人を話題に出すだけなら落ちない")
     bad("日本語の欄が英語だけ", lambda e, d: e.__setitem__("read_ja", "This is English only."))
     bad("話の番号の並び", lambda e, d: e.__setitem__("ep", 5))
     try:
