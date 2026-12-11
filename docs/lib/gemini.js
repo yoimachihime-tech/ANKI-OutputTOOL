@@ -16,7 +16,7 @@
 
 import {
   recordRequest, learnDailyQuotaLimit, usageSummary, quotaDateString,
-} from './quota.js?v=20261210b';
+} from './quota.js?v=20261211a';
 
 const ENDPOINT_TMPL =
   'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
