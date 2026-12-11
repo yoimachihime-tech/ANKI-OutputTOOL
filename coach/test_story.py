@@ -558,6 +558,47 @@ def pythonw_guard(work):
     ok(rc == 0 and rc2 == 0, "stdout が無くても止まらない", (rc, rc2))
 
 
+def names_tags(work):
+    print("[名前の札] 話し手の名前(2026-12-11)")
+    import story_names
+    from anki.collection import Collection
+    d = w50()
+    ok(bs.speaker_names(d, d["episodes"][0]) == {"Mia": "ミア", "Ken": "ケン"},
+       "listen_ja の行の頭から名前を取る", bs.speaker_names(d, d["episodes"][0]))
+    d2 = copy.deepcopy(d)
+    d2["cast"] = [{"name": "Mia", "ja_name": "ミア2"}]
+    ok(bs.speaker_names(d2, d2["episodes"][0])["Mia"] == "ミア2", "登場人物の表があればそれを先に使う")
+    f = bs.note_fields(d, d["episodes"][0])
+    ok(">ミア</div>" in f["Listen"] and ">ケン</span>" in f["ListenAudio"] and ">ミア</div>" in f["Lines"],
+       "聞くの吹き出し・表の丸・声の吹き出しに名前が出る")
+    ok("ミア" not in bs.note_fields(d, d["episodes"][0], names=False)["ListenAudio"], "names=False は札なし")
+    w = os.path.join(work, "names")
+    path = make_col(w)
+    sm.publish.write_json(os.path.join(sm.STORIES_DIR, "w50_names.json"), d)
+    try:
+        col = Collection(path)
+        todo, odd = story_names.plan(col)
+        ok(not todo and not odd, "新しく作った週は札があるので書く物が無い", (len(todo), odd))
+        old = bs.note_fields(d, d["episodes"][1], names=False)
+        guid = story_names.genanki.guid_for("mokan-story", d["series"], d["week"], 2)
+        nid = col.db.scalar("select id from notes where guid = ?", guid)
+        note = col.get_note(nid)
+        note["Listen"], note["ListenAudio"] = old["Listen"], "手で直した中身"
+        col.update_notes([note])
+        todo, odd = story_names.plan(col)
+        ok(len(todo) == 1 and todo[0][1] == "Listen" and len(odd) == 1,
+           "札の無い形は書く・作った時と違う欄は書かずに出す", (todo, odd))
+        col.close(downgrade=False)
+        story_names.main(["--col", path, "--apply"])
+        col = Collection(path)
+        note = col.get_note(nid)
+        ok(">ミア</div>" in note["Listen"] and note["ListenAudio"] == "手で直した中身",
+           "--apply で札の無い欄だけ書いた")
+        col.close(downgrade=False)
+    finally:
+        os.remove(os.path.join(sm.STORIES_DIR, "w50_names.json"))
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     work = tempfile.mkdtemp(prefix="story_test_")
@@ -566,7 +607,8 @@ def main():
         for name, fn in (("関所", gates), ("置き場", storage), ("位置と流れ", lambda: positions_and_flow(work)),
                          ("回数と字数", lambda: counts_saved(work)), ("--col", lambda: col_trial_no_write(work)),
                          ("朝の組", lambda: morning_guard(work)), ("本物の流れ", lambda: real_path(work)),
-                         ("pythonw", lambda: pythonw_guard(work))):
+                         ("pythonw", lambda: pythonw_guard(work)),
+                         ("名前の札", lambda: names_tags(work))):
             try:
                 fn()
             except Exception as e:  # noqa: BLE001 — 1 つが落ちても残りを回す(落ちた物は NG に数える)

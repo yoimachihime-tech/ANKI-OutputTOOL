@@ -248,14 +248,70 @@ def _highlight(line_html: str, words: list) -> str:
     return line_html
 
 
-def bubbles(lines: list, ja_lines: list, first: str, hl_words: list) -> str:
+# 話し手の名前の札(2026-12-11 のユーザーの声「名前が無いので、どれが話し手なのか分からない」)。
+# 型の CSS を変えると全部のノートの型の書き直しが要るので、札の見た目は文の中に書く
+NAME_STYLE = "font-size:11px;font-weight:700;opacity:.75;margin-bottom:3px"
+
+
+def speaker_names(data: dict, ep: dict) -> dict:
+    """話し手 → 画面に出す名前(カタカナ)。登場人物の表(cast)が元。無ければ listen_ja の行の頭
+    (「ミア:…」)を同じ行の話し手に当てる。語りは「語り」。どれでも取れなければ英語の名前のまま"""
+    names = {c["name"]: c.get("ja_name") or c["name"] for c in data.get("cast") or [] if c.get("name")}
+    rows = [r.strip() for r in re.split(r"<br\s*/?>", ep.get("listen_ja", ""))]
+    for (who, _line), row in zip(ep["listen"], rows):
+        m = re.match(r"^([^:：]{1,6})[:：]", row)
+        if m and who not in names:
+            names[who] = m.group(1).strip()
+    names.setdefault("narrator", "語り")
+    return {who: names.get(who, who) for who, _ in ep["listen"]}
+
+
+def _name_tag(who: str, names: dict) -> str:
+    if not names:
+        return ""
+    return f'<div style="{NAME_STYLE}">{html.escape(names.get(who, who))}</div>'
+
+
+def bubbles(lines: list, ja_lines: list, first: str, hl_words: list, names: dict = None) -> str:
     out = []
     for i, (who, line) in enumerate(lines):
         mark, cls, right = _who_class(who, first)
         ja = f'<div class="tr">{html.escape(ja_lines[i])}</div>' if i < len(ja_lines) and ja_lines[i] else ""
         out.append(f'<div class="msg{" r" if right else ""}"><span class="av {cls}">{mark}</span>'
-                   f'<div class="bb">{_highlight(html.escape(line), hl_words)}{ja}</div></div>')
+                   f'<div class="bb">{_name_tag(who, names)}{_highlight(html.escape(line), hl_words)}{ja}</div></div>')
     return '<div class="msgs">' + "".join(out) + "</div>"
+
+
+def media_names(data: dict, ep: dict) -> tuple:
+    tag = f"mokan_{data['week'].replace('-', '').lower()}"
+    return tag, f"{tag}_ep{ep['ep']}_listen.mp3", f"{tag}_ep{ep['ep']}_voice.mp3"
+
+
+def note_fields(data: dict, ep: dict, names: bool = True) -> dict:
+    """1 話のノートの欄(音声は作らない)。入れる時と、入れた週の書き直し(story_names.py)で同じ物を使う。
+    names=False は名前の札の無い形(2026-12-11 より前に入れた形)"""
+    _tag, listen_name, _voice_name = media_names(data, ep)
+    first = ep["listen"][0][0]
+    nm = speaker_names(data, ep) if names else None
+    ja = split_ja(ep["listen_ja"])
+    targets = [w for w, _ja, _ex in ep["target_words"]]
+    cast = []
+    for who in dict.fromkeys(w for w, _ in ep["listen"]):
+        mark, cls, _ = _who_class(who, first)
+        circle = f'<span class="av big {cls}">{mark}</span>'
+        if nm:
+            circle = (f'<span style="display:inline-flex;flex-direction:column;align-items:center;gap:4px">'
+                      f'{circle}<span style="{NAME_STYLE}">{html.escape(nm[who])}</span></span>')
+        cast.append(circle)
+    shadow = [ep["listen"][s["line"]] for s in ep["shadow"]]
+    shadow_ja = [ja[s["line"]] if s["line"] < len(ja) else "" for s in ep["shadow"]]
+    return {
+        "Listen": bubbles(ep["listen"], ja, first, targets, nm)
+        + f'<span class="lsrc" data-src="{listen_name}" style="display:none"></span>',
+        "ListenAudio": (f'<div class="who2">{"".join(cast)}</div>'
+                        f'<div class="play"><span class="tri"></span>会話を聞く[sound:{listen_name}]</div>'),
+        "Lines": bubbles(shadow, shadow_ja, first, [s["hl"] for s in ep["shadow"]], nm),
+    }
 
 
 def split_ja(listen_ja: str) -> list:
@@ -301,48 +357,37 @@ def build(data: dict, out_path: str, start_due: dict = None) -> None:
     media_dir = os.path.join(CACHE_DIR, "media")
     os.makedirs(media_dir, exist_ok=True)
     media = []
-    tag = f"mokan_{data['week'].replace('-', '').lower()}"
+    tag = media_names(data, data["episodes"][0])[0]
     def due_of(kind: str, i: int, n: int) -> int:
         return (start_due or {}).get(kind, 0) + i if (start_due or {}).get(kind) else n
 
     for i, ep in enumerate(data["episodes"]):
         n = ep["ep"]
-        first = ep["listen"][0][0]
         listen_mp3 = to_mp3([tts_wav(line, voices[who], cfg) for who, line in ep["listen"]], cfg)
         shadow = [ep["listen"][s["line"]] for s in ep["shadow"]]
         voice_mp3 = to_mp3([tts_wav(line, voices[who], cfg) for who, line in shadow], cfg)
-        listen_name = f"{tag}_ep{n}_listen.mp3"
-        voice_name = f"{tag}_ep{n}_voice.mp3"
+        _tag, listen_name, voice_name = media_names(data, ep)
         for name, b in ((listen_name, listen_mp3), (voice_name, voice_mp3)):
             p = os.path.join(media_dir, name)
             with open(p, "wb") as f:
                 f.write(b)
             media.append(p)
-        ja = split_ja(ep["listen_ja"])
         targets = [w for w, _ja, _ex in ep["target_words"]]
-        cast = []
-        for who in dict.fromkeys(w for w, _ in ep["listen"]):
-            mark, cls, _ = _who_class(who, first)
-            cast.append(f'<span class="av big {cls}">{mark}</span>')
-        audio_html = (f'<div class="who2">{"".join(cast)}</div>'
-                      f'<div class="play"><span class="tri"></span>会話を聞く[sound:{listen_name}]</div>')
+        f = note_fields(data, ep)
         words_html = ('<div class="chips">' + "".join(f"<span>{html.escape(w)}</span>" for w in targets) + "</div>"
                       + '<div class="wm">' + "".join(
                           f"<div><b>{html.escape(w)}</b> {html.escape(m)}<br><i>{html.escape(ex)}</i></div>"
                           for w, m, ex in ep["target_words"]) + "</div>")
         story_deck.add_note(genanki.Note(
             model=story_model,
-            fields=[title_html(data, ep), bubbles(ep["listen"], ja, first, targets)
-                    + f'<span class="lsrc" data-src="{listen_name}" style="display:none"></span>', ep["listen_ja"],
-                    audio_html, _highlight(ep["read"], targets), ep["read_ja"], words_html],
+            fields=[title_html(data, ep), f["Listen"], ep["listen_ja"],
+                    f["ListenAudio"], _highlight(ep["read"], targets), ep["read_ja"], words_html],
             guid=genanki.guid_for("mokan-story", data["series"], data["week"], n),
             due=due_of("story", i, n), tags=["母艦::物語", tag]))
-        shadow_ja = [ja[s["line"]] if s["line"] < len(ja) else "" for s in ep["shadow"]]
         notes_html = "".join(f"<div><b>{html.escape(p)}</b> {html.escape(m)}</div>" for p, m in ep["shadow_notes"])
         voice_deck.add_note(genanki.Note(
             model=voice_model,
-            fields=[title_html(data, ep), f"{len(shadow)} 文", bubbles(shadow, shadow_ja, first,
-                                                                    [s["hl"] for s in ep["shadow"]]),
+            fields=[title_html(data, ep), f"{len(shadow)} 文", f["Lines"],
                     f"[sound:{voice_name}]", notes_html],
             guid=genanki.guid_for("mokan-voice", data["series"], data["week"], n),
             due=due_of("voice", i, n), tags=["母艦::物語", tag]))
